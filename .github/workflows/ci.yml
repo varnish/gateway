@@ -10,14 +10,11 @@ on:
       - 'docs/**'
       - 'LICENSE'
       - '.gitignore'
+  # No paths-ignore here: test-go, test-rust and helm-test are required checks
+  # on main, and a PR that skips the workflow would wait on them forever.
   pull_request:
     branches:
       - main
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
-      - 'LICENSE'
-      - '.gitignore'
 
 permissions:
   contents: read
