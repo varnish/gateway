@@ -1,0 +1,41 @@
+name: Plumber
+
+# Scans the workflows of this repository with Plumber, on pull requests and on
+# pushes to main, and fails when the score is under the gate set below.
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan workflows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Plumber reads the workflow states and one run log to see what the job
+      # tokens can do.
+      actions: read
+      # The findings are uploaded to code scanning.
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Plumber
+        uses: getplumber/plumber@v0.7.28
+        with:
+          # Fail under 85 points out of 100.
+          min-points: 85
+          # A pull request from a fork gets a read-only token, so the code
+          # scanning upload is skipped there. The scan still runs.
+          upload-sarif: ${{ github.event.pull_request.head.repo.fork != true }}
