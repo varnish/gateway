@@ -134,8 +134,9 @@ type RouteFilters struct {
 	RequestRedirect        *RequestRedirectFilter `json:"request_redirect,omitempty"`
 }
 
-// CachePolicy defines caching behavior for a route, derived from VarnishCachePolicy.
-// Routes without a CachePolicy operate in pass-through mode (no caching).
+// CachePolicy defines caching behavior, derived from a VarnishCachePolicy. Each
+// policy is stored once per config, keyed by the VarnishCachePolicy's
+// "namespace/name", and referenced by that key from the routes it applies to.
 type CachePolicy struct {
 	// DefaultTTLSeconds is used when the origin does NOT send Cache-Control.
 	// Mutually exclusive with ForcedTTLSeconds.
@@ -199,7 +200,7 @@ type Route struct {
 	VCLSlot     *int              `json:"vcl_slot,omitempty"`   // Per-route VCL slot; nil means no route VCL
 	Priority    int               `json:"priority"`
 	RuleIndex   int               `json:"rule_index"`             // Original rule ordering for tiebreaking
-	CachePolicy *CachePolicy      `json:"cache_policy,omitempty"` // Caching behavior from VarnishCachePolicy
+	CachePolicy string            `json:"cache_policy,omitempty"` // Key into CachePolicies; empty means pass-through (no caching)
 	BackendTLS  *BackendTLS       `json:"backend_tls,omitempty"`  // TLS config from BackendTLSPolicy
 	// BackendTimeoutMs is the effective rule timeout in ms; 0 means unset.
 	BackendTimeoutMs int `json:"backend_timeout_ms,omitempty"`
@@ -220,6 +221,8 @@ type RoutingConfig struct {
 	Version int                     `json:"version"`
 	VHosts  map[string]VHostRouting `json:"vhosts"`
 	Default *RoutingRule            `json:"default,omitempty"`
+	// CachePolicies holds the policies routes refer to, by "namespace/name".
+	CachePolicies map[string]*CachePolicy `json:"cache_policies,omitempty"`
 }
 
 // RouteBackends represents a route with resolved backend IPs.
@@ -235,7 +238,7 @@ type RouteBackends struct {
 	VCLSlot       *int              `json:"vcl_slot,omitempty"`   // Per-route VCL slot; nil means no route VCL
 	Priority      int               `json:"priority"`
 	RuleIndex     int               `json:"rule_index"`
-	CachePolicy   *CachePolicy      `json:"cache_policy,omitempty"` // Caching behavior from VarnishCachePolicy
+	CachePolicy   string            `json:"cache_policy,omitempty"` // Key into CachePolicies; empty means pass-through (no caching)
 	// BackendTimeoutMs mirrors Route.BackendTimeoutMs.
 	BackendTimeoutMs int `json:"backend_timeout_ms,omitempty"`
 }
@@ -251,6 +254,8 @@ type Config struct {
 	Version int                    `json:"version"`
 	VHosts  map[string]VHostConfig `json:"vhosts"`
 	Default *VHost                 `json:"default,omitempty"`
+	// CachePolicies is copied from RoutingConfig.CachePolicies.
+	CachePolicies map[string]*CachePolicy `json:"cache_policies,omitempty"`
 }
 
 // NewConfig creates a new Config with version 2.

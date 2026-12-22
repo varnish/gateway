@@ -734,7 +734,7 @@ func (r *HTTPRouteReconciler) updateConfigMap(ctx context.Context, gateway *gate
 	collectedRoutes := vcl.CollectHTTPRouteBackends(filteredRoutes, gateway, gateway.Namespace, portMap, blockedRefs, routeListeners)
 
 	// Attach VarnishCachePolicy to each route
-	r.attachCachePolicies(ctx, collectedRoutes, filteredRoutes, gateway)
+	cachePolicies := r.attachCachePolicies(ctx, collectedRoutes, filteredRoutes, gateway)
 
 	// Attach BackendTLSPolicy to each route
 	r.attachBackendTLS(ctx, collectedRoutes)
@@ -755,6 +755,7 @@ func (r *HTTPRouteReconciler) updateConfigMap(ctx context.Context, gateway *gate
 
 	// Generate routing config
 	routingConfig := ghost.GenerateRoutingConfig(routesByHost, nil)
+	routingConfig.CachePolicies = cachePolicies
 	routingJSON, err := json.MarshalIndent(routingConfig, "", "  ")
 	if err != nil {
 		return fmt.Errorf("json.MarshalIndent: %w", err)
@@ -877,7 +878,9 @@ func routeRequestsFromManifest(m vcl.RouteVCLManifest) []reconcile.Request {
 // attachCachePolicies resolves VarnishCachePolicies for each collected route.
 // It looks up VCPs targeting the route's parent HTTPRoute, specific rules within it,
 // and the parent Gateway. Most specific VCP wins (rule > route > gateway).
-func (r *HTTPRouteReconciler) attachCachePolicies(ctx context.Context, collectedRoutes []ghost.Route, httpRoutes []gatewayv1.HTTPRoute, gateway *gatewayv1.Gateway) {
+// Routes get the policy's name; the policies themselves are returned by name, so
+// one policy covering many routes is stored once in routing.json.
+func (r *HTTPRouteReconciler) attachCachePolicies(ctx context.Context, collectedRoutes []ghost.Route, httpRoutes []gatewayv1.HTTPRoute, gateway *gatewayv1.Gateway) map[string]*ghost.CachePolicy {
 	// Build lookup: routeName (namespace/name) → HTTPRoute
 	routeMap := make(map[string]*gatewayv1.HTTPRoute)
 	for i := range httpRoutes {
@@ -889,17 +892,20 @@ func (r *HTTPRouteReconciler) attachCachePolicies(ctx context.Context, collected
 		routeMap[ns+"/"+rt.Name] = rt
 	}
 
+	policies := make(map[string]*ghost.CachePolicy)
 	for i := range collectedRoutes {
 		cr := &collectedRoutes[i]
 		httpRoute := routeMap[cr.RouteName]
 		if httpRoute == nil {
 			continue
 		}
-		cp := ResolveCachePolicyForRoute(ctx, r.Client, httpRoute, gateway, cr.RuleName)
+		name, cp := ResolveCachePolicyForRoute(ctx, r.Client, httpRoute, gateway, cr.RuleName)
 		if cp != nil {
-			cr.CachePolicy = cp
+			cr.CachePolicy = name
+			policies[name] = cp
 		}
 	}
+	return policies
 }
 
 // backendTLSKey identifies the scope a BackendTLSPolicy applies to: a Service in a

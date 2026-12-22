@@ -114,7 +114,7 @@ func mergeRoutesByMatchCriteria(routes []Route, endpoints ServiceEndpoints) []Ro
 		queryParams string // JSON serialization of QueryParams
 		filters     string // JSON serialization of Filters
 		listeners   string // sorted, comma-joined
-		cachePolicy string // JSON serialization of CachePolicy
+		cachePolicy string // CachePolicies key or empty
 		vclSlot     string // decimal VCL slot or empty
 		priority    int
 		ruleIndex   int
@@ -138,7 +138,7 @@ func mergeRoutesByMatchCriteria(routes []Route, endpoints ServiceEndpoints) []Ro
 			queryParams:      serializeQueryParams(route.QueryParams),
 			filters:          serializeFilters(route.Filters),
 			listeners:        serializeListeners(route.Listeners),
-			cachePolicy:      serializeCachePolicy(route.CachePolicy),
+			cachePolicy:      route.CachePolicy,
 			vclSlot:          serializeVCLSlot(route.VCLSlot),
 			priority:         route.Priority,
 			ruleIndex:        route.RuleIndex,
@@ -238,15 +238,6 @@ func serializeFilters(filters *RouteFilters) string {
 	return string(data)
 }
 
-// serializeCachePolicy converts a CachePolicy to string for grouping.
-func serializeCachePolicy(cp *CachePolicy) string {
-	if cp == nil {
-		return ""
-	}
-	data, _ := json.Marshal(cp)
-	return string(data)
-}
-
 // serializeListeners converts listeners to string for grouping.
 func serializeListeners(listeners []string) string {
 	if len(listeners) == 0 {
@@ -260,6 +251,7 @@ func serializeListeners(listeners []string) string {
 // endpoints contains the discovered pod IPs for each service.
 func Generate(routingConfig *RoutingConfig, endpoints ServiceEndpoints) *Config {
 	config := NewConfig()
+	config.CachePolicies = routingConfig.CachePolicies
 
 	// Process each vhost
 	for hostname, vhostRouting := range routingConfig.VHosts {

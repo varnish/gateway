@@ -177,8 +177,8 @@ pub struct BypassHeaderConfig {
     pub value_regex: Option<String>,
 }
 
-/// Cache policy for a route, derived from VarnishCachePolicy.
-/// Routes without a cache_policy operate in pass-through mode (no caching).
+/// A VarnishCachePolicy, stored once in [`Config::cache_policies`] and
+/// referenced by name from the routes it applies to.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CachePolicy {
     pub default_ttl_seconds: Option<u32>,
@@ -228,9 +228,9 @@ pub struct Route {
     pub priority: i32,
     #[serde(default)]
     pub rule_index: i32,
-    /// Cache policy from VarnishCachePolicy. None means pass-through (no caching).
+    /// Key into [`Config::cache_policies`]. None means pass-through (no caching).
     #[serde(default)]
-    pub cache_policy: Option<CachePolicy>,
+    pub cache_policy: Option<String>,
     /// Effective route timeout in milliseconds. Absent means varnishd's defaults.
     #[serde(default)]
     pub backend_timeout_ms: Option<u32>,
@@ -252,6 +252,9 @@ pub struct Config {
     pub version: u32,
     #[serde(default)]
     pub vhosts: HashMap<String, VHost>,
+    /// Cache policies by VarnishCachePolicy `namespace/name`.
+    #[serde(default)]
+    pub cache_policies: HashMap<String, CachePolicy>,
 }
 
 /// Load and validate ghost.json from disk.
@@ -281,6 +284,7 @@ impl Config {
         Config {
             version: 2,
             vhosts: HashMap::new(),
+            cache_policies: HashMap::new(),
         }
     }
 }

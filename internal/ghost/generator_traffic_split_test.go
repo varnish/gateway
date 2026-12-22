@@ -112,9 +112,6 @@ func TestMergeRoutesByMatchCriteria(t *testing.T) {
 // match criteria but different cache policies are NOT merged.
 // Regression test for https://github.com/varnish/gateway/issues/8
 func TestMergeRoutesByMatchCriteriaDifferentCachePolicy(t *testing.T) {
-	defaultTTL := 60
-	forcedTTL := 300
-
 	routes := []Route{
 		{
 			Hostname: "api.example.com",
@@ -122,15 +119,12 @@ func TestMergeRoutesByMatchCriteriaDifferentCachePolicy(t *testing.T) {
 				Type:  PathMatchPathPrefix,
 				Value: "/",
 			},
-			Service:   "app-cached",
-			Namespace: "default",
-			Port:      8080,
-			Weight:    100,
-			Priority:  1010,
-			CachePolicy: &CachePolicy{
-				DefaultTTLSeconds: &defaultTTL,
-				GraceSeconds:      intPtr(30),
-			},
+			Service:     "app-cached",
+			Namespace:   "default",
+			Port:        8080,
+			Weight:      100,
+			Priority:    1010,
+			CachePolicy: "default/a",
 		},
 		{
 			Hostname: "api.example.com",
@@ -138,15 +132,12 @@ func TestMergeRoutesByMatchCriteriaDifferentCachePolicy(t *testing.T) {
 				Type:  PathMatchPathPrefix,
 				Value: "/",
 			},
-			Service:   "app-forced",
-			Namespace: "default",
-			Port:      8080,
-			Weight:    100,
-			Priority:  1010,
-			CachePolicy: &CachePolicy{
-				ForcedTTLSeconds: &forcedTTL,
-				GraceSeconds:     intPtr(60),
-			},
+			Service:     "app-forced",
+			Namespace:   "default",
+			Port:        8080,
+			Weight:      100,
+			Priority:    1010,
+			CachePolicy: "default/b",
 		},
 	}
 
@@ -167,8 +158,8 @@ func TestMergeRoutesByMatchCriteriaDifferentCachePolicy(t *testing.T) {
 		if len(route.BackendGroups) != 1 {
 			t.Errorf("expected 1 backend group per route, got %d", len(route.BackendGroups))
 		}
-		if route.CachePolicy == nil {
-			t.Error("expected cache policy to be preserved, got nil")
+		if route.CachePolicy == "" {
+			t.Error("expected cache policy to be preserved, got none")
 		}
 	}
 }
@@ -176,8 +167,6 @@ func TestMergeRoutesByMatchCriteriaDifferentCachePolicy(t *testing.T) {
 // TestMergeRoutesByMatchCriteriaSameCachePolicy verifies that routes with identical
 // match criteria AND identical cache policies ARE still merged (traffic splitting).
 func TestMergeRoutesByMatchCriteriaSameCachePolicy(t *testing.T) {
-	ttl := 60
-
 	routes := []Route{
 		{
 			Hostname: "api.example.com",
@@ -185,15 +174,12 @@ func TestMergeRoutesByMatchCriteriaSameCachePolicy(t *testing.T) {
 				Type:  PathMatchPathPrefix,
 				Value: "/",
 			},
-			Service:   "app-stable",
-			Namespace: "default",
-			Port:      8080,
-			Weight:    90,
-			Priority:  1010,
-			CachePolicy: &CachePolicy{
-				DefaultTTLSeconds: &ttl,
-				GraceSeconds:      intPtr(30),
-			},
+			Service:     "app-stable",
+			Namespace:   "default",
+			Port:        8080,
+			Weight:      90,
+			Priority:    1010,
+			CachePolicy: "default/a",
 		},
 		{
 			Hostname: "api.example.com",
@@ -201,15 +187,12 @@ func TestMergeRoutesByMatchCriteriaSameCachePolicy(t *testing.T) {
 				Type:  PathMatchPathPrefix,
 				Value: "/",
 			},
-			Service:   "app-canary",
-			Namespace: "default",
-			Port:      8080,
-			Weight:    10,
-			Priority:  1010,
-			CachePolicy: &CachePolicy{
-				DefaultTTLSeconds: &ttl,
-				GraceSeconds:      intPtr(30),
-			},
+			Service:     "app-canary",
+			Namespace:   "default",
+			Port:        8080,
+			Weight:      10,
+			Priority:    1010,
+			CachePolicy: "default/a",
 		},
 	}
 
@@ -229,8 +212,8 @@ func TestMergeRoutesByMatchCriteriaSameCachePolicy(t *testing.T) {
 		t.Errorf("expected 2 backend groups, got %d", len(merged[0].BackendGroups))
 	}
 
-	if merged[0].CachePolicy == nil {
-		t.Error("expected cache policy to be preserved, got nil")
+	if merged[0].CachePolicy == "" {
+		t.Error("expected cache policy to be preserved, got none")
 	}
 }
 
@@ -286,5 +269,3 @@ func TestMergeRoutesByMatchCriteriaDifferentPaths(t *testing.T) {
 		}
 	}
 }
-
-func intPtr(i int) *int { return &i }

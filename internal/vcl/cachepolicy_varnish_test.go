@@ -2,10 +2,13 @@ package vcl
 
 import (
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,12 +94,14 @@ func (g *cacheGateway) writeConfig(policies map[string]*ghost.CachePolicy, hasBa
 		backends = append(backends, ghost.Backend{Address: g.origin.IP.String(), Port: g.origin.Port})
 	}
 	var routes []ghost.RouteBackends
+	cfg.CachePolicies = make(map[string]*ghost.CachePolicy, len(policies))
 	for path, cp := range policies {
+		cfg.CachePolicies["default"+path] = cp
 		routes = append(routes, ghost.RouteBackends{
 			PathMatch:     &ghost.PathMatch{Type: ghost.PathMatchExact, Value: path},
 			BackendGroups: []ghost.BackendGroup{{Weight: 100, Backends: backends}},
 			Priority:      100,
-			CachePolicy:   cp,
+			CachePolicy:   "default" + path,
 		})
 	}
 	cfg.VHosts[cacheTestHost] = ghost.VHostConfig{Routes: routes}
@@ -105,14 +110,18 @@ func (g *cacheGateway) writeConfig(policies map[string]*ghost.CachePolicy, hasBa
 	}
 }
 
-// get requests path and returns the response with its body drained.
-func (g *cacheGateway) get(path string) *http.Response {
+// get requests path and returns the response with its body drained. hdr is a
+// list of header name, value pairs.
+func (g *cacheGateway) get(path string, hdr ...string) *http.Response {
 	g.t.Helper()
 	req, err := http.NewRequest(http.MethodGet, g.base+path, nil)
 	if err != nil {
 		g.t.Fatalf("http.NewRequest(%s): %v", path, err)
 	}
 	req.Host = cacheTestHost
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
 	if err != nil {
 		g.t.Fatalf("GET %s: %v", path, err)
@@ -183,4 +192,106 @@ func TestCachePolicyNoBackends(t *testing.T) {
 	if resp := g.get("/cold"); resp.StatusCode != http.StatusOK {
 		t.Errorf("/cold after recovery: status %d, want 200", resp.StatusCode)
 	}
+}
+
+// TestCachePolicyTTL checks defaultTTL and forcedTTL against origin headers,
+// on passed requests and across a retry, and that ghost's internal headers
+// stay internal.
+func TestCachePolicyTTL(t *testing.T) {
+	var leaked atomic.Value
+	leaked.Store("")
+	var flaky atomic.Int32
+	origin := func(w http.ResponseWriter, r *http.Request) {
+		for name := range maps.Keys(r.Header) {
+			if strings.HasPrefix(name, "X-Ghost-") {
+				leaked.Store(r.URL.Path + ": " + name)
+			}
+		}
+		for _, name := range []string{"Cache-Control", "Set-Cookie"} {
+			if v := r.Header.Get("Want-" + name); v != "" {
+				w.Header().Set(name, v)
+			}
+		}
+		if r.URL.Path == "/retry" && flaky.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}
+	userVCL := exposeBerespVCL + `
+sub vcl_recv {
+    if (req.http.X-User-Pass) { return (pass); }
+}
+sub vcl_backend_response {
+    if (beresp.status == 503 && bereq.retries == 0) { return (retry); }
+}
+`
+	g := startCacheGateway(t, userVCL, origin, map[string]*ghost.CachePolicy{
+		"/default":     {DefaultTTLSeconds: intPtr(60)},
+		"/default-cc":  {DefaultTTLSeconds: intPtr(60)},
+		"/forced":      {ForcedTTLSeconds: intPtr(300)},
+		"/forced-pass": {ForcedTTLSeconds: intPtr(300)},
+		"/retry":       {ForcedTTLSeconds: intPtr(300)},
+	})
+
+	expectHeaders(t, g.get("/default"), map[string]string{"X-TTL": "60.000"})
+	expectHeaders(t, g.get("/default-cc", "Want-Cache-Control", "max-age=5"),
+		map[string]string{"X-TTL": "5.000", "Cache-Control": "max-age=5"})
+
+	cookie := []string{"Want-Cache-Control", "max-age=5", "Want-Set-Cookie", "a=b"}
+	expectHeaders(t, g.get("/forced", cookie...),
+		map[string]string{"X-TTL": "300.000", "Set-Cookie": "", "Cache-Control": ""})
+	expectHeaders(t, g.get("/forced"), map[string]string{"X-Hits": "1"})
+
+	// A pass decided by user VCL goes to one client and keeps its headers.
+	expectHeaders(t, g.get("/forced-pass", append(cookie, "X-User-Pass", "1")...),
+		map[string]string{"Set-Cookie": "a=b", "Cache-Control": "max-age=5"})
+
+	resp := g.get("/retry")
+	if resp.StatusCode != http.StatusOK || flaky.Load() != 2 {
+		t.Errorf("/retry: status %d after %d fetches, want 200 after 2", resp.StatusCode, flaky.Load())
+	}
+	expectHeaders(t, resp, map[string]string{"X-TTL": "300.000"})
+
+	if h := leaked.Load(); h != "" {
+		t.Errorf("internal header reached the origin: %s", h)
+	}
+}
+
+// TestCachePolicyReloadDuringFetch checks that a response is cached by the
+// policy in force when it arrives, and not at all if the policy is gone.
+func TestCachePolicyReloadDuringFetch(t *testing.T) {
+	arrived, release := make(chan struct{}), make(chan struct{})
+	origin := func(w http.ResponseWriter, _ *http.Request) {
+		arrived <- struct{}{}
+		<-release
+	}
+	g := startCacheGateway(t, exposeBerespVCL+`
+sub vcl_backend_response { set beresp.http.X-Uncacheable = beresp.uncacheable; }
+`, origin, map[string]*ghost.CachePolicy{
+		"/changed": {ForcedTTLSeconds: intPtr(300)},
+		"/removed": {ForcedTTLSeconds: intPtr(300)},
+	})
+
+	// Fetch path, run reload while the origin is holding the response.
+	during := func(path string, reload func()) *http.Response {
+		done := make(chan *http.Response)
+		go func() {
+			defer close(done) // get may end the goroutine through t.Fatalf
+			done <- g.get(path)
+		}()
+		<-arrived
+		reload()
+		release <- struct{}{}
+		return <-done
+	}
+
+	expectHeaders(t, during("/changed", func() {
+		g.reload(map[string]*ghost.CachePolicy{
+			"/changed": {ForcedTTLSeconds: intPtr(7)},
+			"/removed": {ForcedTTLSeconds: intPtr(300)},
+		}, true)
+	}), map[string]string{"X-TTL": "7.000", "X-Uncacheable": "false"})
+
+	expectHeaders(t, during("/removed", func() {
+		g.reload(map[string]*ghost.CachePolicy{"/changed": {ForcedTTLSeconds: intPtr(7)}}, true)
+	}), map[string]string{"X-Uncacheable": "true"})
 }
