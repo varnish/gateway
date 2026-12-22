@@ -64,13 +64,18 @@ request headers as the bridge:
 | Header                    | Purpose                                                                                                                                |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `X-Ghost-Pass`            | Set when ghost decides the request should bypass cache. The VCL postamble checks this and calls `return(pass)` after user VCL has run. |
-| `X-Ghost-Default-TTL`     | Suggested TTL used only if origin Cache-Control is absent.                                                                             |
-| `X-Ghost-Forced-TTL`      | TTL that overrides origin Cache-Control.                                                                                               |
-| `X-Ghost-Grace`           | Grace period for stale-while-revalidate.                                                                                               |
-| `X-Ghost-Keep`            | Keep period for stale-if-error.                                                                                                        |
+| `X-Ghost-Cache-Policy`    | `namespace/name` of the VarnishCachePolicy that applies to the request.                                                                |
 | `X-Ghost-Cache-Key-Extra` | Additional data hashed into the cache key (e.g., serialized header/query selections).                                                  |
 
 These are internal headers stripped before the response leaves Varnish.
+
+The policy's TTL, grace and keep are applied by ghost, not by VCL.
+`router.backend_fetch()` in `vcl_backend_fetch` takes the policy name off the
+backend request, and `router.backend_response()` in `vcl_backend_response`
+looks the policy up and sets `beresp.ttl`, `beresp.grace` and `beresp.keep`.
+The lookup uses the config in force when the response arrives, so a policy
+edited during a fetch applies to that fetch. User VCL runs afterwards and can
+override the result; it must not call the two methods itself.
 
 Ghost signals the pass decision via the `X-Ghost-Pass` header rather
 than issuing `return(pass)` itself. A `return(pass)` from the preamble

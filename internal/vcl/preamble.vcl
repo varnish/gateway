@@ -23,10 +23,7 @@ sub vcl_recv {
     # the very first thing, before any routing or ghost producer runs. VCL has
     # no wildcard unset, so every name is enumerated explicitly.
     unset req.http.X-Ghost-Pass;
-    unset req.http.X-Ghost-Forced-TTL;
-    unset req.http.X-Ghost-Default-TTL;
-    unset req.http.X-Ghost-Grace;
-    unset req.http.X-Ghost-Keep;
+    unset req.http.X-Ghost-Cache-Policy;
     unset req.http.X-Ghost-Cache-Key-Extra;
     unset req.http.X-Ghost-Timeout;
     unset req.http.X-Ghost-Filter-Context;
@@ -105,9 +102,9 @@ sub vcl_synth {
 
 sub vcl_backend_fetch {
     # Clean up internal headers before sending to backend.
-    # Cache policy headers (X-Ghost-*-TTL, Grace, Keep) are kept on bereq
-    # because vcl_backend_response needs to read them. They are cleaned up
-    # at the end of vcl_backend_response instead.
+    # router.backend_fetch() takes X-Ghost-Cache-Policy off bereq and remembers
+    # it for router.backend_response().
+    router.backend_fetch();
     unset bereq.http.X-Ghost-Pass;
     # Route VCL slot signal. The master consumes it in the dispatch block, but
     # a route VCL runs ghost again (which sets it again) with no dispatch.
@@ -143,10 +140,7 @@ sub vcl_pipe {
     unset bereq.http.X-Ghost-Pass;
     unset bereq.http.X-Ghost-VCL-Slot;
     unset bereq.http.X-Ghost-Timeout;
-    unset bereq.http.X-Ghost-Forced-TTL;
-    unset bereq.http.X-Ghost-Default-TTL;
-    unset bereq.http.X-Ghost-Grace;
-    unset bereq.http.X-Ghost-Keep;
+    unset bereq.http.X-Ghost-Cache-Policy;
     unset bereq.http.X-Ghost-Cache-Key-Extra;
     unset bereq.http.X-Ghost-Filter-Context;
     unset bereq.http.X-Ghost-Redirect-Config;
@@ -164,44 +158,11 @@ sub vcl_backend_response {
         set beresp.http.X-Ghost-Filter-Context = bereq.http.X-Ghost-Filter-Context;
     }
 
-    # Apply cache policy: forced TTL overrides everything.
-    # Note: this only affects responses Varnish considers cacheable.
-    # beresp.uncacheable is write-once-to-true, so we cannot force-cache
-    # responses that Varnish has already marked uncacheable.
-    if (bereq.http.X-Ghost-Forced-TTL) {
-        set beresp.ttl = std.duration(bereq.http.X-Ghost-Forced-TTL, 0s);
-        # Only strip origin caching/cookie headers when the response is going
-        # to be cached. On a pass (bereq.uncacheable is true for pass
-        # transactions, whoever decided the pass: ghost, a bypass header or
-        # user VCL) the response goes to one client only and Set-Cookie must
-        # be preserved. beresp.uncacheable is checked as well for safety.
-        if (!bereq.uncacheable && !beresp.uncacheable) {
-            unset beresp.http.Set-Cookie;
-            unset beresp.http.Cache-Control;
-            unset beresp.http.Expires;
-        }
-    }
-    # Apply cache policy: default TTL when origin has no Cache-Control
-    else if (bereq.http.X-Ghost-Default-TTL) {
-        if (!beresp.http.Cache-Control) {
-            set beresp.ttl = std.duration(bereq.http.X-Ghost-Default-TTL, 0s);
-        }
-    }
+    # Apply the cache policy: TTL, grace and keep. No return, so user VCL still
+    # runs and can override the result.
+    router.backend_response();
 
-    # Apply grace and keep from cache policy
-    if (bereq.http.X-Ghost-Grace) {
-        set beresp.grace = std.duration(bereq.http.X-Ghost-Grace, 0s);
-    }
-    if (bereq.http.X-Ghost-Keep) {
-        set beresp.keep = std.duration(bereq.http.X-Ghost-Keep, 0s);
-    }
-
-    # Clean up internal cache policy headers so they don't leak to the backend
-    # on retries or show up in beresp. Must happen after the TTL logic above.
-    unset bereq.http.X-Ghost-Default-TTL;
-    unset bereq.http.X-Ghost-Forced-TTL;
-    unset bereq.http.X-Ghost-Grace;
-    unset bereq.http.X-Ghost-Keep;
+    # Internal; must not leak to the backend on retries.
     unset bereq.http.X-Ghost-Timeout;
 }
 

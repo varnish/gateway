@@ -46,6 +46,13 @@ Per-route VCL is a preview and is off by default.
   indefinitely. Making both timeouts configurable, and restoring an overall
   deadline, is tracked in #115.
 
+- **Ghost applies the cache policy itself.** TTL, grace and keep used to travel
+  as `X-Ghost-Default-TTL`, `X-Ghost-Forced-TTL`, `X-Ghost-Grace` and
+  `X-Ghost-Keep` headers and were applied in the VCL preamble. Those headers are
+  gone. Ghost now sets `beresp.ttl`, `beresp.grace` and `beresp.keep` from
+  `router.backend_response()`. User VCL that read or set the removed headers
+  must set `beresp.*` in `vcl_backend_response` instead; it runs after ghost.
+
 - **A cache policy is stored once in `routing.json` and `ghost.json`.** It
   used to be copied into every route it applied to, so a Gateway-level
   VarnishCachePolicy grew the gateway's ConfigMap with every route. Policies now
@@ -55,6 +62,14 @@ Per-route VCL is a preview and is off by default.
   last good routing until it is replaced.
 
 ### Fixed
+
+- **Internal cache headers no longer reach the origin.** The `X-Ghost-*-TTL`,
+  `X-Ghost-Grace` and `X-Ghost-Keep` headers were sent along with every
+  cacheable fetch.
+
+- **A `return (retry)` from user VCL no longer loses the cache policy.** The
+  retried response got Varnish's `default_ttl` (120s) instead of the policy's
+  TTL, grace and keep.
 
 - **An explicit `grace: 0s` or `keep: 0s` on a VarnishCachePolicy now means
   zero.** It used to be treated as unset, so Varnish's `default_grace` (10s)

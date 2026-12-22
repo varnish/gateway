@@ -18,6 +18,10 @@ The Gateway API CRDs (`Gateway`, `HTTPRoute`, etc.) are upstream and upgraded se
 - **CRD changes are called out in release notes.** When the CRD schema changes, the release notes include an explicit "CRD changes" section and a `kubectl apply` snippet. CRDs are strictly additive within a minor version.
 - **Gateway API version.** Each release is tested against a specific Gateway API version (currently v1.5.0). Newer Gateway API releases usually work but are not guaranteed; older releases may be missing types the operator consumes.
 
+## Pinned gateway images
+
+The generated VCL, `routing.json` and the ghost VMOD in the gateway image have to come from the same release. The operator normally takes care of that, because it also sets the image. If a GatewayClass pins one through `GatewayClassParameters.spec.image` (typically for [custom VMODs](custom-vmods.md)), build the new image first, then change the pinned tag together with the operator upgrade. Do the same for a rollback. With mismatched versions a restarted pod may never become ready, or may route without applying cache policies.
+
 ## Upgrade with Helm
 
 Helm does not touch CRDs on `helm upgrade` — this is a deliberate [Helm design choice](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/) to avoid destroying custom resource data. If the release notes indicate CRD changes, apply them manually first:

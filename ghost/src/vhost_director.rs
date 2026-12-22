@@ -12,7 +12,7 @@ use varnish::vcl::{
 };
 
 use crate::backend_pool::BackendPool;
-use crate::cache_policy::CompiledCachePolicy;
+use crate::cache_policy::{CompiledCachePolicy, CACHE_POLICY_HEADER};
 use crate::config::RouteFilters;
 use crate::director::{
     strip_port, BypassHeaderCompiled, PathMatchCompiled, RouteEntry, WeightedBackendGroup,
@@ -411,7 +411,10 @@ impl VhostDirector {
         let backend_key = match select_backend_from_groups(backend_groups) {
             Some(key) => key,
             None => {
-                clear_ttl_headers(http);
+                // Ghost generates the response, and the policy describes the
+                // origin's: a forcedTTL would cache the error past recovery.
+                // Lookup still happens, so cached objects outlive backends.
+                http.unset_header(CACHE_POLICY_HEADER);
                 return RouteRequestResult {
                     backend: self.internal_error_backend.as_ref().map(|r| r.0.clone()),
                     route_name,
@@ -429,7 +432,7 @@ impl VhostDirector {
         let entry = match self.backend_pool.get(backend_key) {
             Some(e) => e,
             None => {
-                clear_ttl_headers(http);
+                http.unset_header(CACHE_POLICY_HEADER);
                 return RouteRequestResult {
                     backend: None,
                     route_name,
@@ -553,11 +556,8 @@ fn match_routes<'a>(
 
 /// Apply cache policy to the request. Returns whether to pass (bypass cache).
 ///
-/// Sets bereq-bridging headers for values that need to reach vcl_backend_response:
-/// - `X-Ghost-Default-TTL: <N>s` → set beresp.ttl when origin has no Cache-Control
-/// - `X-Ghost-Forced-TTL: <N>s` → override beresp.ttl unconditionally
-/// - `X-Ghost-Grace: <N>s` → set beresp.grace
-/// - `X-Ghost-Keep: <N>s` → set beresp.keep
+/// Sets request headers for later subroutines:
+/// - `X-Ghost-Cache-Policy: <namespace/name>` → policy for `backend_response()`
 /// - `X-Ghost-Cache-Key-Extra: <data>` → additional hash_data() input
 ///
 /// Returns `true` when the request should bypass the cache entirely (no policy,
@@ -600,28 +600,10 @@ fn apply_cache_policy_headers(
         }
     }
 
-    // Set TTL headers (bridge to vcl_backend_response via bereq).
+    // Name the policy for router.backend_response().
     // Must unset first since set_header() appends a header slot.
-    if let Some(ttl) = cache_policy.default_ttl_seconds {
-        http.unset_header("X-Ghost-Default-TTL");
-        let _ = http.set_header("X-Ghost-Default-TTL", &format!("{}s", ttl));
-    }
-    if let Some(ttl) = cache_policy.forced_ttl_seconds {
-        http.unset_header("X-Ghost-Forced-TTL");
-        let _ = http.set_header("X-Ghost-Forced-TTL", &format!("{}s", ttl));
-    }
-
-    // Set grace and keep (bridge to vcl_backend_response via bereq).
-    // Must unset first since set_header() appends a header slot.
-    // An explicit 0 is bridged too: it must override Varnish's defaults.
-    if let Some(grace) = cache_policy.grace_seconds {
-        http.unset_header("X-Ghost-Grace");
-        let _ = http.set_header("X-Ghost-Grace", &format!("{}s", grace));
-    }
-    if let Some(keep) = cache_policy.keep_seconds {
-        http.unset_header("X-Ghost-Keep");
-        let _ = http.set_header("X-Ghost-Keep", &format!("{}s", keep));
-    }
+    http.unset_header(CACHE_POLICY_HEADER);
+    let _ = http.set_header(CACHE_POLICY_HEADER, &cache_policy.name);
 
     // Cache key customization
     if let Some(cache_key) = &cache_policy.cache_key {
@@ -661,24 +643,6 @@ fn apply_cache_policy_headers(
 
     // Cache policy present → do not pass (enable caching).
     false
-}
-
-/// Drop the TTL, grace and keep set by [`apply_cache_policy_headers`].
-///
-/// Used when ghost itself will generate the response (no usable backend): the
-/// policy describes the origin's responses, and a `forcedTTL` would otherwise
-/// cache the error past the backend's recovery. The request still goes through
-/// cache lookup with its normal key, so objects already cached keep being
-/// served while the backends are gone.
-fn clear_ttl_headers(http: &mut HttpHeaders) {
-    for name in [
-        "X-Ghost-Default-TTL",
-        "X-Ghost-Forced-TTL",
-        "X-Ghost-Grace",
-        "X-Ghost-Keep",
-    ] {
-        http.unset_header(name);
-    }
 }
 
 /// Filter query parameters based on include/exclude lists.

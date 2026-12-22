@@ -3,6 +3,11 @@
 //! ghost.json holds each VarnishCachePolicy once, in `cache_policies`, and
 //! routes refer to it by `namespace/name`. Policies are compiled once per
 //! reload and shared by every route that names them.
+//!
+//! `recv()` picks the policy in `vcl_recv` and leaves its name in
+//! [`CACHE_POLICY_HEADER`]; the backend side looks the name up in the current
+//! config when the response arrives. A reload during a fetch therefore applies
+//! the new version of the same policy.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,12 +15,18 @@ use std::sync::Arc;
 use crate::config::{CacheKeyConfig, CachePolicy};
 use crate::director::{compile_regex, BypassHeaderCompiled};
 
+/// Request header carrying the policy name from `vcl_recv` to the backend side.
+/// `router.backend_fetch()` removes it before the request goes out.
+pub const CACHE_POLICY_HEADER: &str = "X-Ghost-Cache-Policy";
+
 /// Compiled policies by `namespace/name`.
 pub type CachePolicyMap = HashMap<String, Arc<CompiledCachePolicy>>;
 
 /// A cache policy with its regexes compiled.
 #[derive(Debug)]
 pub struct CompiledCachePolicy {
+    /// `namespace/name` of the VarnishCachePolicy.
+    pub name: String,
     pub default_ttl_seconds: Option<u32>,
     pub forced_ttl_seconds: Option<u32>,
     /// `None` leaves Varnish's default_grace; `Some(0)` disables grace.
@@ -27,7 +38,7 @@ pub struct CompiledCachePolicy {
 }
 
 impl CompiledCachePolicy {
-    fn compile(cp: &CachePolicy) -> Result<Self, String> {
+    fn compile(name: &str, cp: &CachePolicy) -> Result<Self, String> {
         let bypass_headers = cp
             .bypass_headers
             .iter()
@@ -45,6 +56,7 @@ impl CompiledCachePolicy {
             })
             .collect::<Result<_, String>>()?;
         Ok(Self {
+            name: name.to_string(),
             default_ttl_seconds: cp.default_ttl_seconds,
             forced_ttl_seconds: cp.forced_ttl_seconds,
             grace_seconds: cp.grace_seconds,
@@ -67,7 +79,7 @@ pub fn compile_cache_policies(
     let mut compiled = CachePolicyMap::with_capacity(policies.len());
     let mut problems = Vec::new();
     for (name, cp) in policies {
-        match CompiledCachePolicy::compile(cp) {
+        match CompiledCachePolicy::compile(name, cp) {
             Ok(p) => {
                 compiled.insert(name.clone(), Arc::new(p));
             }

@@ -19,7 +19,9 @@ use varnish::vcl::{
 };
 
 use crate::backend_pool::BackendPool;
-use crate::cache_policy::{compile_cache_policies, CachePolicyMap, CompiledCachePolicy};
+use crate::cache_policy::{
+    compile_cache_policies, CachePolicyMap, CompiledCachePolicy, CACHE_POLICY_HEADER,
+};
 use crate::config::{
     BackendGroup, Config, HeaderMatch, MatchType, PathMatch, PathMatchType, QueryParamMatch, Route,
 };
@@ -232,6 +234,8 @@ pub struct VhostDirectorMap {
     pub exact: HashMap<String, Arc<VhostDirector>>,
     /// Wildcard hostname patterns to vhost directors (in order)
     pub wildcards: Vec<(String, Arc<VhostDirector>)>,
+    /// Cache policies by name, for the backend side of a fetch
+    pub cache_policies: CachePolicyMap,
 }
 
 impl VhostDirectorMap {
@@ -506,7 +510,11 @@ pub fn build_vhost_directors(
     // (e.g., *.bar.example.com before *.example.com)
     wildcards.sort_by_key(|w| std::cmp::Reverse(w.0.len()));
 
-    Ok(VhostDirectorMap { exact, wildcards })
+    Ok(VhostDirectorMap {
+        exact,
+        wildcards,
+        cache_policies,
+    })
 }
 
 /// Collect all backend keys referenced in vhost directors
@@ -710,6 +718,15 @@ impl GhostDirector {
         self.seen_epoch.fetch_max(epoch, Ordering::AcqRel);
     }
 
+    /// Look up a cache policy in the current config.
+    pub fn cache_policy(&self, name: &str) -> Option<Arc<CompiledCachePolicy>> {
+        self.vhost_directors
+            .load()
+            .cache_policies
+            .get(name)
+            .cloned()
+    }
+
     /// Get the last reload error message (if any)
     pub fn last_error(&self) -> Option<String> {
         self.last_error.read().clone()
@@ -791,6 +808,8 @@ impl VclDirector for GhostDirector {
     fn resolve(&self, ctx: &mut Ctx) -> Option<BackendRef> {
         let bereq = ctx.http_bereq.as_mut()?;
         let result = self.route_request(bereq, None);
+        // This runs after vcl_backend_fetch, right before bereq is sent.
+        bereq.unset_header(CACHE_POLICY_HEADER);
         for (tag, msg) in result.log_msgs {
             ctx.log(tag, &msg);
         }
@@ -1304,6 +1323,7 @@ mod tests {
                     )),
                 ),
             ],
+            cache_policies: CachePolicyMap::new(),
         };
 
         // foo.bar.example.com should match *.bar.example.com (more specific)
@@ -1314,6 +1334,7 @@ mod tests {
         let sorted_directors = VhostDirectorMap {
             exact: directors.exact,
             wildcards,
+            cache_policies: CachePolicyMap::new(),
         };
 
         let matched = match_hostname(&sorted_directors, "foo.bar.example.com");
