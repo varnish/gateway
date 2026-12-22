@@ -190,6 +190,33 @@ pub struct CachePolicy {
     pub cache_key: Option<CacheKeyConfig>,
     #[serde(default)]
     pub bypass_headers: Vec<BypassHeaderConfig>,
+    /// Settings for matching responses; first match wins.
+    #[serde(default)]
+    pub overrides: Vec<CacheOverride>,
+}
+
+/// Cache settings for responses that match `status` and `response_headers`.
+/// The operator has validated the combination of fields.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CacheOverride {
+    /// Empty matches any status.
+    #[serde(default)]
+    pub status: Vec<StatusRange>,
+    #[serde(default)]
+    pub response_headers: Vec<HeaderMatch>,
+    pub default_ttl_seconds: Option<u32>,
+    pub forced_ttl_seconds: Option<u32>,
+    pub grace_seconds: Option<u32>,
+    pub keep_seconds: Option<u32>,
+    #[serde(default)]
+    pub uncacheable: bool,
+}
+
+/// Inclusive range of HTTP status codes.
+#[derive(Debug, Clone, Deserialize)]
+pub struct StatusRange {
+    pub min: u16,
+    pub max: u16,
 }
 
 /// Route filters container

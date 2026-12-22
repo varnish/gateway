@@ -114,7 +114,7 @@ pub enum HeaderMatchCompiled {
 
 impl HeaderMatchCompiled {
     /// Create from config HeaderMatch
-    fn from_config(hm: &HeaderMatch) -> Result<Self, String> {
+    pub(crate) fn from_config(hm: &HeaderMatch) -> Result<Self, String> {
         let name = hm.name.to_lowercase(); // Case-insensitive per HTTP spec
         match hm.match_type {
             MatchType::Exact => Ok(HeaderMatchCompiled::Exact {
@@ -131,10 +131,10 @@ impl HeaderMatchCompiled {
         }
     }
 
-    /// Check if this header match matches the given request
+    /// Check if this header match matches the given request or response
     /// Works with borrowed data - no allocations
-    pub fn matches(&self, bereq: &HttpHeaders) -> bool {
-        let header_value = match bereq.header(match self {
+    pub fn matches(&self, http: &HttpHeaders) -> bool {
+        let header_value = match http.header(match self {
             HeaderMatchCompiled::Exact { name, .. } => name,
             HeaderMatchCompiled::Regex { name, .. } => name,
         }) {

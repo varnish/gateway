@@ -22,6 +22,12 @@ Per-route VCL is a preview and is off by default.
 - **Route VCL metrics and dashboard.** New `chaperone_route_vcl_*` and `varnish_gateway_route_vcl_*` metrics, a Route VCL section in the chaperone dashboard, and a compile throttle (`ROUTE_VCL_COMPILE_RATE`, `ROUTE_VCL_COMPILE_BURST`).
 - **Route VCL guide and caveats.** A user guide with a trust statement and worked example, and a reference page listing the routing, cache and capacity limits.
 - **Extra VMODs in the chaperone image.** The image now installs the VMOD packages Varnish Software publishes for each Varnish release, pinned to the same version as `varnish`: `varnish-modules` (accept, bodyaccess, header, saintmode, str, tcp, var, vsthrottle, xkey), `vmod-cfg`, `vmod-digest`, `vmod-fileserver`, `vmod-geoip2`, `vmod-jq`, `vmod-k8s-endpoint`, `vmod-oidc`, `vmod-querystring`, `vmod-redis`, `vmod-reqwest`, `vmod-rers` and `vmod-uuid`. Gateway and route VCL can `import` them without a custom image. The image grows by about 50 MB.
+- **Response overrides in VarnishCachePolicy.** `spec.cacheRuleOverrides` gives
+  responses with a given status or header their own TTL, grace and keep, or keeps
+  them out of the cache with `uncacheable: true`. A 5xx marked uncacheable never
+  replaces an object in grace, so clients keep getting the stale object while the
+  origin fails. Helm does not upgrade CRDs: apply the new VarnishCachePolicy CRD
+  before using the field.
 - **ExternalName backends forward request bodies.** POST, PUT, PATCH and
   DELETE to a Service of type `ExternalName` used to be rejected locally with
   `405 Method Not Allowed`; the body is now read off the client and sent
@@ -80,7 +86,8 @@ Per-route VCL is a preview and is off by default.
   route had no ready endpoints, the policy's TTL, grace and keep were applied
   to the 500 that ghost generates, so the error could outlive the outage. The
   policy now only applies to responses from the origin. Objects already in
-  cache are still served while a route has no endpoints.
+  cache are still served while a route has no endpoints, through their grace
+  period too.
 
 - **Ghost no longer keeps the config path in process-global state.** A VMOD
   `.so` is `dlopen`ed once per process, so every VCL importing ghost shared one

@@ -4117,6 +4117,123 @@ spec:
                         type: array
                     type: object
                 type: object
+              cacheRuleOverrides:
+                description: |-
+                  CacheRuleOverrides changes the settings above for responses that match a
+                  condition, such as a status code. Rules are evaluated in order and the
+                  first match wins.
+                items:
+                  description: |-
+                    CacheRuleOverride sets cache parameters for matching origin responses. It
+                    must set either uncacheable or at least one of defaultTTL, forcedTTL, grace
+                    and keep. What it leaves unset comes from the policy's top-level fields, with
+                    defaultTTL and forcedTTL treated as one setting.
+                  properties:
+                    defaultTTL:
+                      description: |-
+                        DefaultTTL is used when the origin does NOT send Cache-Control headers.
+                        Must be at least 1s. Mutually exclusive with ForcedTTL.
+                      type: string
+                    forcedTTL:
+                      description: |-
+                        ForcedTTL overrides origin Cache-Control entirely.
+                        Must be at least 1s. Mutually exclusive with DefaultTTL.
+                      type: string
+                    grace:
+                      description: Grace is how long to serve the response stale while
+                        revalidating.
+                      type: string
+                    keep:
+                      description: Keep is how long to keep the response past its
+                        TTL and grace.
+                      type: string
+                    match:
+                      description: Match selects the responses this rule applies to.
+                      properties:
+                        responseHeaders:
+                          description: ResponseHeaders matches response headers. All
+                            entries must match.
+                          items:
+                            description: |-
+                              HTTPHeaderMatch describes how to select a HTTP route by matching HTTP request
+                              headers.
+                            properties:
+                              name:
+                                description: |-
+                                  Name is the name of the HTTP Header to be matched. Name matching MUST be
+                                  case-insensitive. (See https://tools.ietf.org/html/rfc7230#section-3.2).
+
+                                  If multiple entries specify equivalent header names, only the first
+                                  entry with an equivalent name MUST be considered for a match. Subsequent
+                                  entries with an equivalent header name MUST be ignored. Due to the
+                                  case-insensitivity of header names, "foo" and "Foo" are considered
+                                  equivalent.
+
+                                  When a header is repeated in an HTTP request, it is
+                                  implementation-specific behavior as to how this is represented.
+                                  Generally, proxies should follow the guidance from the RFC:
+                                  https://www.rfc-editor.org/rfc/rfc7230.html#section-3.2.2 regarding
+                                  processing a repeated header, with special handling for "Set-Cookie".
+                                maxLength: 256
+                                minLength: 1
+                                pattern: ^[A-Za-z0-9!#$%&'*+\-.^_\x60|~]+$
+                                type: string
+                              type:
+                                default: Exact
+                                description: |-
+                                  Type specifies how to match against the value of the header.
+
+                                  Support: Core (Exact)
+
+                                  Support: Implementation-specific (RegularExpression)
+
+                                  Since RegularExpression HeaderMatchType has implementation-specific
+                                  conformance, implementations can support POSIX, PCRE or any other dialects
+                                  of regular expressions. Please read the implementation's documentation to
+                                  determine the supported dialect.
+                                enum:
+                                - Exact
+                                - RegularExpression
+                                type: string
+                              value:
+                                description: |-
+                                  Value is the value of HTTP Header to be matched.
+                                  <gateway:experimental:description>
+                                  Must consist of printable US-ASCII characters, optionally separated
+                                  by single tabs or spaces. See: https://tools.ietf.org/html/rfc7230#section-3.2
+                                  </gateway:experimental:description>
+
+                                  <gateway:experimental:validation:Pattern=`^[!-~]+([\t ]?[!-~]+)*$`>
+                                maxLength: 4096
+                                minLength: 1
+                                type: string
+                            required:
+                            - name
+                            - value
+                            type: object
+                          maxItems: 16
+                          type: array
+                        status:
+                          description: |-
+                            Status matches the response status against any of the entries: a code
+                            ("404"), a class ("5xx") or an inclusive range ("500-504").
+                          items:
+                            type: string
+                          maxItems: 16
+                          type: array
+                      type: object
+                    uncacheable:
+                      description: |-
+                        Uncacheable keeps matching responses out of the cache, whatever the origin's
+                        Cache-Control says. A 5xx response to a background fetch is dropped, so
+                        clients keep getting the stale object for the rest of its grace.
+                        Mutually exclusive with the other settings.
+                      type: boolean
+                  required:
+                  - match
+                  type: object
+                maxItems: 16
+                type: array
               defaultTTL:
                 description: |-
                   DefaultTTL is used when the origin does NOT send Cache-Control headers.

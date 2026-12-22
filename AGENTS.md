@@ -310,6 +310,10 @@ VCL subroutine boundaries (e.g., `vcl_recv` → `vcl_backend_response`).
   user VCL) checks this header and calls `return(pass)`. This ensures user VCL runs
   before the pass decision takes effect. Do NOT use `ctx.set_pass()` as it terminates
   VCL execution immediately, preventing user VCL from running.
+- `router.keep_stale()` — true when a background fetch got an error that must not replace the
+  stale object; the postamble `vcl_backend_response` then calls `return(abandon)`. Ghost marks a
+  response as uncacheable with a zero TTL and leaves hit-for-miss to builtin.vcl:
+  `beresp.uncacheable` cannot be reset, so setting it would also affect a later `return(retry)`.
 
 **Use headers only for cross-subroutine bridging** (values set in `vcl_recv` that must
 reach `vcl_backend_response` via `bereq`):
@@ -336,7 +340,7 @@ github.com/perbu/vclparser        # optional: VCL syntax validation
 VCL allows multiple definitions of the same subroutine - they get concatenated at compile time. We use this
 to avoid parsing user VCL:
 
-1. Generated VCL (`internal/vcl/preamble.vcl`) includes: `vcl_init` (router creation), `vcl_recv` (strips internal headers, handles reload/PURGE/BAN, routes via `router.recv()`), `vcl_hash` (cache-key extra data), `vcl_synth` (surfaces reload errors, no `return`), `vcl_backend_fetch` (`router.backend_fetch()`, strips `X-Ghost-Pass` from bereq), `vcl_pipe` (strips internal `X-Ghost-*` headers from bereq, no `return`), `vcl_backend_response` (ban-lurker headers, cache policy via `router.backend_response()`) and `vcl_deliver` (`ghost.deliver()`). A postamble `vcl_recv` (after user VCL) applies the deferred `X-Ghost-Pass`. There is no `router.backend` call; routing is done in `vcl_recv`
+1. Generated VCL (`internal/vcl/preamble.vcl`) includes: `vcl_init` (router creation), `vcl_recv` (strips internal headers, handles reload/PURGE/BAN, routes via `router.recv()`), `vcl_hash` (cache-key extra data), `vcl_synth` (surfaces reload errors, no `return`), `vcl_backend_fetch` (`router.backend_fetch()`, strips `X-Ghost-Pass` from bereq), `vcl_pipe` (strips internal `X-Ghost-*` headers from bereq, no `return`), `vcl_backend_response` (ban-lurker headers, cache policy via `router.backend_response()`) and `vcl_deliver` (`ghost.deliver()`). The postamble (after user VCL) has a `vcl_recv` that applies the deferred `X-Ghost-Pass` and a `vcl_backend_response` that abandons failed background fetches. There is no `router.backend` call; routing is done in `vcl_recv`
 2. User VCL is appended after the generated VCL
 3. If user defines the same subroutines, their code runs *after* the gateway code
 
