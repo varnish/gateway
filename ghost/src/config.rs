@@ -183,10 +183,10 @@ pub struct BypassHeaderConfig {
 pub struct CachePolicy {
     pub default_ttl_seconds: Option<u32>,
     pub forced_ttl_seconds: Option<u32>,
-    #[serde(default)]
-    pub grace_seconds: u32,
-    #[serde(default)]
-    pub keep_seconds: u32,
+    /// `None` leaves Varnish's default_grace; `Some(0)` disables grace.
+    pub grace_seconds: Option<u32>,
+    /// `None` leaves Varnish's default_keep; `Some(0)` disables keep.
+    pub keep_seconds: Option<u32>,
     pub cache_key: Option<CacheKeyConfig>,
     #[serde(default)]
     pub bypass_headers: Vec<BypassHeaderConfig>,

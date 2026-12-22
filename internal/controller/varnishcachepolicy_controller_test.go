@@ -287,11 +287,40 @@ func TestSpecToCachePolicy(t *testing.T) {
 				Keep:       durationPtr(2 * time.Hour),
 			},
 			verify: func(t *testing.T, cp *ghost.CachePolicy) {
-				if cp.GraceSeconds != 30 {
-					t.Errorf("GraceSeconds = %d, want 30", cp.GraceSeconds)
+				if cp.GraceSeconds == nil || *cp.GraceSeconds != 30 {
+					t.Errorf("GraceSeconds = %v, want 30", cp.GraceSeconds)
 				}
-				if cp.KeepSeconds != 7200 {
-					t.Errorf("KeepSeconds = %d, want 7200", cp.KeepSeconds)
+				if cp.KeepSeconds == nil || *cp.KeepSeconds != 7200 {
+					t.Errorf("KeepSeconds = %v, want 7200", cp.KeepSeconds)
+				}
+			},
+		},
+		{
+			name: "explicit zero grace and keep are not dropped",
+			spec: gatewayparamsv1alpha1.VarnishCachePolicySpec{
+				TargetRef:  vcpTargetRef("HTTPRoute", "r", nil),
+				DefaultTTL: durationPtr(60 * time.Second),
+				Grace:      durationPtr(0),
+				Keep:       durationPtr(0),
+			},
+			verify: func(t *testing.T, cp *ghost.CachePolicy) {
+				if cp.GraceSeconds == nil || *cp.GraceSeconds != 0 {
+					t.Errorf("GraceSeconds = %v, want 0", cp.GraceSeconds)
+				}
+				if cp.KeepSeconds == nil || *cp.KeepSeconds != 0 {
+					t.Errorf("KeepSeconds = %v, want 0", cp.KeepSeconds)
+				}
+			},
+		},
+		{
+			name: "unset grace and keep stay nil",
+			spec: gatewayparamsv1alpha1.VarnishCachePolicySpec{
+				TargetRef:  vcpTargetRef("HTTPRoute", "r", nil),
+				DefaultTTL: durationPtr(60 * time.Second),
+			},
+			verify: func(t *testing.T, cp *ghost.CachePolicy) {
+				if cp.GraceSeconds != nil || cp.KeepSeconds != nil {
+					t.Errorf("GraceSeconds = %v, KeepSeconds = %v, want nil", cp.GraceSeconds, cp.KeepSeconds)
 				}
 			},
 		},

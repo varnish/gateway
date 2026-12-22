@@ -48,6 +48,11 @@ Per-route VCL is a preview and is off by default.
 
 ### Fixed
 
+- **An explicit `grace: 0s` or `keep: 0s` on a VarnishCachePolicy now means
+  zero.** It used to be treated as unset, so Varnish's `default_grace` (10s)
+  still applied. Leaving the field out still gives the Varnish default. A
+  policy with `grace: 0s` will no longer serve content up to 10s stale.
+
 - **Ghost no longer keeps the config path in process-global state.** A VMOD
   `.so` is `dlopen`ed once per process, so every VCL importing ghost shared one
   `ghost.init()` slot and the most recently loaded VCL won. The path is now a

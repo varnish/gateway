@@ -48,13 +48,15 @@ type VarnishCachePolicySpec struct {
 
 	// Grace is how long to serve stale content while asynchronously revalidating.
 	// Equivalent to stale-while-revalidate in HTTP semantics.
-	// Default: 0 (disabled)
+	// When unset, Varnish's default_grace applies (10s unless changed with
+	// varnishdExtraArgs). Set to 0s to disable.
 	// +optional
 	Grace *metav1.Duration `json:"grace,omitempty"`
 
 	// Keep is how long to keep stale objects for serving when all backends are sick.
 	// Equivalent to stale-if-error in HTTP semantics.
-	// Default: 0 (disabled)
+	// When unset, Varnish's default_keep applies (0s unless changed with
+	// varnishdExtraArgs). Set to 0s to disable.
 	// +optional
 	Keep *metav1.Duration `json:"keep,omitempty"`
 

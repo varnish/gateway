@@ -146,10 +146,12 @@ type CachePolicy struct {
 	ForcedTTLSeconds *int `json:"forced_ttl_seconds,omitempty"`
 
 	// GraceSeconds is how long to serve stale content while revalidating.
-	GraceSeconds int `json:"grace_seconds"`
+	// nil leaves Varnish's default_grace; an explicit 0 disables grace.
+	GraceSeconds *int `json:"grace_seconds,omitempty"`
 
 	// KeepSeconds is how long to keep stale objects when backends are sick.
-	KeepSeconds int `json:"keep_seconds"`
+	// nil leaves Varnish's default_keep; an explicit 0 disables keep.
+	KeepSeconds *int `json:"keep_seconds,omitempty"`
 
 	// CacheKey customizes the cache key composition.
 	CacheKey *CacheKeyConfig `json:"cache_key,omitempty"`
