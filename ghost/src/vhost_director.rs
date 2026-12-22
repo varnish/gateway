@@ -411,6 +411,7 @@ impl VhostDirector {
         let backend_key = match select_backend_from_groups(backend_groups) {
             Some(key) => key,
             None => {
+                clear_ttl_headers(http);
                 return RouteRequestResult {
                     backend: self.internal_error_backend.as_ref().map(|r| r.0.clone()),
                     route_name,
@@ -428,13 +429,14 @@ impl VhostDirector {
         let entry = match self.backend_pool.get(backend_key) {
             Some(e) => e,
             None => {
+                clear_ttl_headers(http);
                 return RouteRequestResult {
                     backend: None,
                     route_name,
                     vcl_slot,
                     log_msgs,
                     pass,
-                }
+                };
             }
         };
 
@@ -660,6 +662,24 @@ fn apply_cache_policy_headers(
 
     // Cache policy present → do not pass (enable caching).
     false
+}
+
+/// Drop the TTL, grace and keep set by [`apply_cache_policy_headers`].
+///
+/// Used when ghost itself will generate the response (no usable backend): the
+/// policy describes the origin's responses, and a `forcedTTL` would otherwise
+/// cache the error past the backend's recovery. The request still goes through
+/// cache lookup with its normal key, so objects already cached keep being
+/// served while the backends are gone.
+fn clear_ttl_headers(http: &mut HttpHeaders) {
+    for name in [
+        "X-Ghost-Default-TTL",
+        "X-Ghost-Forced-TTL",
+        "X-Ghost-Grace",
+        "X-Ghost-Keep",
+    ] {
+        http.unset_header(name);
+    }
 }
 
 /// Filter query parameters based on include/exclude lists.

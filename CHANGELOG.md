@@ -53,6 +53,12 @@ Per-route VCL is a preview and is off by default.
   still applied. Leaving the field out still gives the Varnish default. A
   policy with `grace: 0s` will no longer serve content up to 10s stale.
 
+- **A `forcedTTL` no longer caches ghost's own "no backends" 500.** When a
+  route had no ready endpoints, the policy's TTL, grace and keep were applied
+  to the 500 that ghost generates, so the error could outlive the outage. The
+  policy now only applies to responses from the origin. Objects already in
+  cache are still served while a route has no endpoints.
+
 - **Ghost no longer keeps the config path in process-global state.** A VMOD
   `.so` is `dlopen`ed once per process, so every VCL importing ghost shared one
   `ghost.init()` slot and the most recently loaded VCL won. The path is now a

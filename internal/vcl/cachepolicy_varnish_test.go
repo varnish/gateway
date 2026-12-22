@@ -39,6 +39,16 @@ type cacheGateway struct {
 	base      string
 }
 
+// reload rewrites ghost.json and triggers a ghost reload. With hasBackends
+// false every route is left without endpoints.
+func (g *cacheGateway) reload(policies map[string]*ghost.CachePolicy, hasBackends bool) {
+	g.t.Helper()
+	g.writeConfig(policies, hasBackends)
+	if resp := g.get("/.varnish-ghost/reload"); resp.StatusCode != http.StatusOK {
+		g.t.Fatalf("ghost reload: status %d (%s)", resp.StatusCode, resp.Header.Get("X-Ghost-Error"))
+	}
+}
+
 // startCacheGateway runs the preamble, userVCL and postamble in a real
 // varnishd. policies maps an exact path to the cache policy of its route.
 func startCacheGateway(t *testing.T, userVCL string, origin http.HandlerFunc, policies map[string]*ghost.CachePolicy) *cacheGateway {
@@ -53,7 +63,7 @@ func startCacheGateway(t *testing.T, userVCL string, origin http.HandlerFunc, po
 		ghostPath: filepath.Join(t.TempDir(), "ghost.json"),
 		origin:    srv.Listener.Addr().(*net.TCPAddr),
 	}
-	g.writeConfig(policies)
+	g.writeConfig(policies, true)
 
 	src, err := generateMaster(g.ghostPath, 0, userVCL)
 	if err != nil {
@@ -73,19 +83,20 @@ func startCacheGateway(t *testing.T, userVCL string, origin http.HandlerFunc, po
 }
 
 // writeConfig writes ghost.json using the chaperone's own types.
-func (g *cacheGateway) writeConfig(policies map[string]*ghost.CachePolicy) {
+func (g *cacheGateway) writeConfig(policies map[string]*ghost.CachePolicy, hasBackends bool) {
 	g.t.Helper()
 	cfg := ghost.NewConfig()
+	backends := []ghost.Backend{}
+	if hasBackends {
+		backends = append(backends, ghost.Backend{Address: g.origin.IP.String(), Port: g.origin.Port})
+	}
 	var routes []ghost.RouteBackends
 	for path, cp := range policies {
 		routes = append(routes, ghost.RouteBackends{
-			PathMatch: &ghost.PathMatch{Type: ghost.PathMatchExact, Value: path},
-			BackendGroups: []ghost.BackendGroup{{
-				Weight:   100,
-				Backends: []ghost.Backend{{Address: g.origin.IP.String(), Port: g.origin.Port}},
-			}},
-			Priority:    100,
-			CachePolicy: cp,
+			PathMatch:     &ghost.PathMatch{Type: ghost.PathMatchExact, Value: path},
+			BackendGroups: []ghost.BackendGroup{{Weight: 100, Backends: backends}},
+			Priority:      100,
+			CachePolicy:   cp,
 		})
 	}
 	cfg.VHosts[cacheTestHost] = ghost.VHostConfig{Routes: routes}
@@ -137,4 +148,39 @@ func TestCachePolicyGraceKeep(t *testing.T) {
 	expectHeaders(t, g.get("/unset"), map[string]string{"X-TTL": "60.000", "X-Grace": "10.000", "X-Keep": "0.000"})
 	expectHeaders(t, g.get("/zero"), map[string]string{"X-TTL": "60.000", "X-Grace": "0.000", "X-Keep": "0.000"})
 	expectHeaders(t, g.get("/set"), map[string]string{"X-TTL": "60.000", "X-Grace": "30.000", "X-Keep": "90.000"})
+}
+
+// TestCachePolicyNoBackends checks that ghost's own "no backends" 500 never
+// gets the policy's TTL, and that cached objects outlive their backends.
+func TestCachePolicyNoBackends(t *testing.T) {
+	origin := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
+	policies := map[string]*ghost.CachePolicy{
+		"/cold": {ForcedTTLSeconds: intPtr(300)},
+		"/warm": {ForcedTTLSeconds: intPtr(300)},
+	}
+	// Returning from vcl_backend_response skips builtin.vcl, whose handling of
+	// Cache-Control: no-store would otherwise hide a policy TTL on the 500.
+	g := startCacheGateway(t, exposeBerespVCL+"sub vcl_backend_response { return (deliver); }\n", origin, policies)
+
+	if resp := g.get("/warm"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("/warm with backends: status %d, want 200", resp.StatusCode)
+	}
+
+	g.reload(policies, false)
+	resp := g.get("/cold")
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("/cold without backends: status %d, want 500", resp.StatusCode)
+	}
+	if got := resp.Header.Get("X-TTL"); got == "300.000" {
+		t.Errorf("the no-backends 500 got the policy TTL")
+	}
+	if resp := g.get("/warm"); resp.StatusCode != http.StatusOK || resp.Header.Get("X-Hits") != "1" {
+		t.Errorf("/warm without backends: status %d, hits %s; want a cached 200",
+			resp.StatusCode, resp.Header.Get("X-Hits"))
+	}
+
+	g.reload(policies, true)
+	if resp := g.get("/cold"); resp.StatusCode != http.StatusOK {
+		t.Errorf("/cold after recovery: status %d, want 200", resp.StatusCode)
+	}
 }
