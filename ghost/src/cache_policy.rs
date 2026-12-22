@@ -65,6 +65,19 @@ struct CompiledOverride {
 
 impl CompiledOverride {
     fn compile(o: &CacheOverride, base: &CacheSettings) -> Result<Self, String> {
+        // The operator rejects these too. Without a condition the override would
+        // match every response, and with `uncacheable` the settings would be
+        // silently ignored.
+        if o.status.is_empty() && o.response_headers.is_empty() {
+            return Err("no status or response_headers to match".to_string());
+        }
+        let has_settings = o.default_ttl_seconds.is_some()
+            || o.forced_ttl_seconds.is_some()
+            || o.grace_seconds.is_some()
+            || o.keep_seconds.is_some();
+        if o.uncacheable && has_settings {
+            return Err("uncacheable cannot be combined with TTL, grace or keep".to_string());
+        }
         let decision = if o.uncacheable {
             Decision::Uncacheable
         } else {
@@ -208,6 +221,37 @@ mod tests {
         assert_eq!(compiled["default/good"].bypass_headers.len(), 1);
         assert_eq!(problems.len(), 1);
         assert!(problems[0].contains("default/bad"));
+    }
+
+    #[test]
+    fn test_malformed_override_drops_policy() {
+        let status = serde_json::json!([{"min": 404, "max": 404}]);
+        let mut bad = vec![
+            serde_json::json!({"uncacheable": true}),
+            serde_json::json!({"status": [], "response_headers": [], "forced_ttl_seconds": 5}),
+        ];
+        for field in [
+            "default_ttl_seconds",
+            "forced_ttl_seconds",
+            "grace_seconds",
+            "keep_seconds",
+        ] {
+            // An explicit zero is a setting too.
+            bad.push(serde_json::json!({"status": status, "uncacheable": true, field: 0}));
+        }
+        for o in bad {
+            let (compiled, problems) = compile_cache_policies(&policies(serde_json::json!({
+                "default/bad": {"default_ttl_seconds": 60, "overrides": [o]},
+                "default/good": {
+                    "default_ttl_seconds": 60,
+                    "overrides": [{"status": status, "uncacheable": true}]
+                }
+            })));
+            assert!(!compiled.contains_key("default/bad"), "accepted {}", o);
+            assert!(compiled.contains_key("default/good"));
+            assert_eq!(problems.len(), 1);
+            assert!(problems[0].contains("default/bad: override 0"));
+        }
     }
 
     fn compile(json: serde_json::Value) -> CompiledCachePolicy {

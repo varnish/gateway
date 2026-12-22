@@ -196,7 +196,8 @@ pub struct CachePolicy {
 }
 
 /// Cache settings for responses that match `status` and `response_headers`.
-/// The operator has validated the combination of fields.
+/// At least one of the two is required, and `uncacheable` excludes the other
+/// settings; a policy that breaks this is dropped when it is compiled.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CacheOverride {
     /// Empty matches any status.
