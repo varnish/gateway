@@ -8,6 +8,16 @@ sub vcl_recv {
     }
 }
 
+sub vcl_backend_response {
+    # A background fetch got an error that must not be cached. Storing it, even
+    # as hit-for-miss, would hide the stale object that is still in grace, so
+    # drop the response instead. Runs after user VCL so that a return (retry)
+    # there gets its chance first.
+    if (router.keep_stale()) {
+        return (abandon);
+    }
+}
+
 sub vcl_backend_error {
     # Report 504 rather than Varnish's default 503 on routes carrying a timeout.
     # Only status and reason are touched — deliberately no return(deliver) — so

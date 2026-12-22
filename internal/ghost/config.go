@@ -159,6 +159,29 @@ type CachePolicy struct {
 
 	// BypassHeaders defines header conditions that trigger cache bypass.
 	BypassHeaders []BypassHeaderConfig `json:"bypass_headers,omitempty"`
+
+	// Overrides change the settings for matching responses; first match wins.
+	Overrides []CacheOverride `json:"overrides,omitempty"`
+}
+
+// CacheOverride applies to responses whose status is in one of the Status
+// ranges (any status if empty) and that match all ResponseHeaders. Unset fields
+// fall back to the policy, with the two TTLs treated as one setting.
+type CacheOverride struct {
+	Status            []StatusRange `json:"status,omitempty"`
+	ResponseHeaders   []HeaderMatch `json:"response_headers,omitempty"`
+	DefaultTTLSeconds *int          `json:"default_ttl_seconds,omitempty"`
+	ForcedTTLSeconds  *int          `json:"forced_ttl_seconds,omitempty"`
+	GraceSeconds      *int          `json:"grace_seconds,omitempty"`
+	KeepSeconds       *int          `json:"keep_seconds,omitempty"`
+	// Uncacheable excludes the other settings.
+	Uncacheable bool `json:"uncacheable,omitempty"`
+}
+
+// StatusRange is an inclusive range of HTTP status codes.
+type StatusRange struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
 }
 
 // CacheKeyConfig controls cache key composition in ghost.json.

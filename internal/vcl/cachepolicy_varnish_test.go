@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -289,9 +290,167 @@ sub vcl_backend_response { set beresp.http.X-Uncacheable = beresp.uncacheable; }
 			"/changed": {ForcedTTLSeconds: intPtr(7)},
 			"/removed": {ForcedTTLSeconds: intPtr(300)},
 		}, true)
-	}), map[string]string{"X-TTL": "7.000", "X-Uncacheable": "false"})
+	}), map[string]string{"X-TTL": "7.000"})
 
 	expectHeaders(t, during("/removed", func() {
 		g.reload(map[string]*ghost.CachePolicy{"/changed": {ForcedTTLSeconds: intPtr(7)}}, true)
-	}), map[string]string{"X-Uncacheable": "true"})
+	}), map[string]string{"X-TTL": "0.000", "X-Grace": "0.000"})
+}
+
+// TestCachePolicyOverrides checks cacheRuleOverrides against the response's
+// status and headers.
+func TestCachePolicyOverrides(t *testing.T) {
+	var status atomic.Int32
+	origin := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "max-age=60")
+		w.Header().Set("X-Live", r.URL.Query().Get("live"))
+		w.WriteHeader(int(status.Load()))
+	}
+	policy := &ghost.CachePolicy{
+		ForcedTTLSeconds: intPtr(300),
+		GraceSeconds:     intPtr(30),
+		Overrides: []ghost.CacheOverride{
+			{Status: []ghost.StatusRange{{Min: 404, Max: 404}}, ForcedTTLSeconds: intPtr(1), GraceSeconds: intPtr(0)},
+			{Status: []ghost.StatusRange{{Min: 500, Max: 599}}, Uncacheable: true},
+			{
+				ResponseHeaders:   []ghost.HeaderMatch{{Name: "X-Live", Value: "^(yes|1)$", Type: ghost.MatchTypeRegularExpression}},
+				DefaultTTLSeconds: intPtr(5),
+			},
+		},
+	}
+	g := startCacheGateway(t, exposeBerespVCL, origin, map[string]*ghost.CachePolicy{"/a": policy})
+
+	for _, tt := range []struct {
+		name   string
+		path   string
+		status int32
+		want   map[string]string
+	}{
+		{"no rule matches", "/a?1", 200, map[string]string{"X-TTL": "300.000", "X-Grace": "30.000"}},
+		{"status rule", "/a?2", 404, map[string]string{"X-TTL": "1.000", "X-Grace": "0.000"}},
+		{"uncacheable class", "/a?3", 502, map[string]string{"X-TTL": "0.000", "X-Grace": "0.000"}},
+		{"header rule, origin Cache-Control wins over its defaultTTL", "/a?live=yes", 200, map[string]string{"X-TTL": "60.000", "X-Grace": "30.000"}},
+		{"first match wins", "/a?live=1", 404, map[string]string{"X-TTL": "1.000"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			status.Store(tt.status)
+			resp := g.get(tt.path)
+			if resp.StatusCode != int(tt.status) {
+				t.Errorf("status = %d, want %d", resp.StatusCode, tt.status)
+			}
+			expectHeaders(t, resp, tt.want)
+		})
+	}
+
+	// An uncacheable response is not served from cache, and does not keep the
+	// next good one out of it.
+	status.Store(502)
+	expectHeaders(t, g.get("/a?3"), map[string]string{"X-Hits": "0"})
+	status.Store(200)
+	g.get("/a?3")
+	expectHeaders(t, g.get("/a?3"), map[string]string{"X-Hits": "1", "X-TTL": "300.000"})
+}
+
+// TestCachePolicyKeepsStale checks what a background fetch does to the object
+// in grace: a 5xx that must not be cached leaves it alone, anything else
+// replaces it.
+func TestCachePolicyKeepsStale(t *testing.T) {
+	var status atomic.Int32
+	status.Store(200)
+	origin := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(int(status.Load())) }
+	policy := &ghost.CachePolicy{
+		ForcedTTLSeconds: intPtr(300),
+		GraceSeconds:     intPtr(60),
+		Overrides: []ghost.CacheOverride{
+			{Status: []ghost.StatusRange{{Min: 400, Max: 599}}, Uncacheable: true},
+		},
+	}
+	policies := map[string]*ghost.CachePolicy{"/5xx": policy, "/404": policy, "/nobackends": policy}
+	// Objects expire at once, so every later request is a grace hit.
+	g := startCacheGateway(t, `vcl 4.1;
+sub vcl_backend_response {
+    if (beresp.status == 200) { set beresp.ttl = 1ms; }
+}
+`, origin, policies)
+
+	// poll requests path for a while, giving background fetches time to land,
+	// and returns the last status and whether it ever differed from 200.
+	poll := func(path string) (last int, changed bool) {
+		for range 10 {
+			last = g.get(path).StatusCode
+			changed = changed || last != http.StatusOK
+			time.Sleep(30 * time.Millisecond)
+		}
+		return last, changed
+	}
+	for path := range policies {
+		g.get(path)
+	}
+	time.Sleep(10 * time.Millisecond)
+
+	status.Store(503)
+	if last, changed := poll("/5xx"); changed {
+		t.Errorf("/5xx: origin's 503 replaced the stale object (last status %d)", last)
+	}
+	status.Store(404)
+	if last, _ := poll("/404"); last != http.StatusNotFound {
+		t.Errorf("/404: status %d, want the origin's 404 to replace the stale object", last)
+	}
+	g.reload(policies, false)
+	if last, changed := poll("/nobackends"); changed {
+		t.Errorf("/nobackends: ghost's 500 replaced the stale object (last status %d)", last)
+	}
+}
+
+// TestCachePolicyRetryBeforeKeepStale checks that user VCL can retry a failed
+// background fetch, and that the retry's good response is stored.
+func TestCachePolicyRetryBeforeKeepStale(t *testing.T) {
+	var fetches atomic.Int32
+	origin := func(w http.ResponseWriter, _ *http.Request) {
+		n := fetches.Add(1)
+		w.Header().Set("X-Fetch", strconv.Itoa(int(n)))
+		if n == 2 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	}
+	g := startCacheGateway(t, `vcl 4.1;
+sub vcl_backend_response {
+    if (beresp.status == 503 && bereq.retries == 0) { return (retry); }
+    if (beresp.http.X-Fetch == "1") { set beresp.ttl = 1ms; }
+}
+`, origin, map[string]*ghost.CachePolicy{"/a": {
+		ForcedTTLSeconds: intPtr(300),
+		GraceSeconds:     intPtr(60),
+		Overrides: []ghost.CacheOverride{
+			{Status: []ghost.StatusRange{{Min: 500, Max: 599}}, Uncacheable: true},
+		},
+	}})
+
+	g.get("/a")
+	time.Sleep(10 * time.Millisecond)
+	var last string
+	for range 50 {
+		if last = g.get("/a").Header.Get("X-Fetch"); last == "3" {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if last != "3" || fetches.Load() != 3 {
+		t.Errorf("serving fetch %s after %d fetches, want fetch 3 of 3", last, fetches.Load())
+	}
+}
+
+// TestCachePolicyForcedTTLNoStore checks that forcedTTL beats the origin's
+// Cache-Control, no-store and private included.
+func TestCachePolicyForcedTTLNoStore(t *testing.T) {
+	origin := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", r.URL.Query().Get("cc"))
+	}
+	g := startCacheGateway(t, exposeBerespVCL, origin, map[string]*ghost.CachePolicy{
+		"/a": {ForcedTTLSeconds: intPtr(300)},
+	})
+	for _, cc := range []string{"no-store", "private"} {
+		g.get("/a?cc=" + cc)
+		expectHeaders(t, g.get("/a?cc="+cc), map[string]string{"X-TTL": "300.000", "X-Hits": "1"})
+	}
 }

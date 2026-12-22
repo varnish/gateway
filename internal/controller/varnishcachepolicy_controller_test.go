@@ -3,6 +3,8 @@ package controller
 import (
 	"context"
 	"log/slog"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -227,6 +229,83 @@ func TestValidateSpec(t *testing.T) {
 	}
 }
 
+// --- TestValidateCacheRuleOverride ---
+
+func TestValidateCacheRuleOverride(t *testing.T) {
+	regex := gatewayv1.HeaderMatchRegularExpression
+	type override = gatewayparamsv1alpha1.CacheRuleOverride
+	type match = gatewayparamsv1alpha1.CacheRuleMatch
+	on404 := match{Status: []string{"404"}}
+
+	tests := []struct {
+		name     string
+		override override
+		wantErr  string
+	}{
+		{"status and TTL", override{Match: on404, ForcedTTL: durationPtr(time.Second)}, ""},
+		{"grace only", override{Match: on404, Grace: durationPtr(0)}, ""},
+		{"uncacheable", override{Match: on404, Uncacheable: true}, ""},
+		{"response header", override{
+			Match:       match{ResponseHeaders: []gatewayv1.HTTPHeaderMatch{{Type: &regex, Name: "Content-Type", Value: "^video/"}}},
+			Uncacheable: true,
+		}, ""},
+		{"empty match", override{Uncacheable: true}, "at least one of status and responseHeaders"},
+		{"bad status", override{Match: match{Status: []string{"404", "nope"}}, Uncacheable: true}, `match.status "nope"`},
+		{"bad header regex", override{
+			Match:       match{ResponseHeaders: []gatewayv1.HTTPHeaderMatch{{Type: &regex, Name: "X-A", Value: "("}}},
+			Uncacheable: true,
+		}, "match.responseHeaders X-A"},
+		{"no settings", override{Match: on404}, "must set uncacheable or at least one of"},
+		{"uncacheable with TTL", override{Match: on404, Uncacheable: true, ForcedTTL: durationPtr(time.Second)}, "uncacheable is mutually exclusive"},
+		{"uncacheable with grace", override{Match: on404, Uncacheable: true, Grace: durationPtr(0)}, "uncacheable is mutually exclusive"},
+		{"both TTLs", override{Match: on404, DefaultTTL: durationPtr(time.Second), ForcedTTL: durationPtr(time.Second)}, "defaultTTL and forcedTTL are mutually exclusive"},
+		{"zero TTL", override{Match: on404, ForcedTTL: durationPtr(0)}, "forcedTTL must be at least 1s"},
+		{"sub-second TTL", override{Match: on404, DefaultTTL: durationPtr(400 * time.Millisecond)}, "defaultTTL must be at least 1s"},
+		{"negative grace", override{Match: on404, Grace: durationPtr(-time.Second)}, "grace must be non-negative"},
+		{"negative keep", override{Match: on404, Keep: durationPtr(-time.Second)}, "keep must be non-negative"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vcp := &gatewayparamsv1alpha1.VarnishCachePolicy{Spec: gatewayparamsv1alpha1.VarnishCachePolicySpec{
+				TargetRef:          vcpTargetRef("HTTPRoute", "r", nil),
+				DefaultTTL:         durationPtr(time.Minute),
+				CacheRuleOverrides: []override{{Match: on404, Uncacheable: true}, tt.override},
+			}}
+			err := (&VarnishCachePolicyReconciler{}).validateSpec(vcp)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("no error, want %q", tt.wantErr)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) || !strings.HasPrefix(err.Error(), "cacheRuleOverrides[1]: ") {
+				t.Errorf("error = %q, want cacheRuleOverrides[1] and %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestParseStatusRange(t *testing.T) {
+	for in, want := range map[string]ghost.StatusRange{
+		"404":     {Min: 404, Max: 404},
+		"4xx":     {Min: 400, Max: 499},
+		"500-504": {Min: 500, Max: 504},
+		"404-503": {Min: 404, Max: 503},
+	} {
+		if got, err := parseStatusRange(in); err != nil || got != want {
+			t.Errorf("parseStatusRange(%q) = %v, %v, want %v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "40", "4040", "600", "6xx", "4XX", "4xx-5xx", "504-500", "404,410", " 404", "404\n"} {
+		if got, err := parseStatusRange(in); err == nil {
+			t.Errorf("parseStatusRange(%q) = %v, want an error", in, got)
+		}
+	}
+}
+
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && searchString(s, substr)
 }
@@ -243,6 +322,7 @@ func searchString(s, substr string) bool {
 // --- TestSpecToCachePolicy ---
 
 func TestSpecToCachePolicy(t *testing.T) {
+	regex := gatewayv1.HeaderMatchRegularExpression
 	tests := []struct {
 		name   string
 		spec   gatewayparamsv1alpha1.VarnishCachePolicySpec
@@ -321,6 +401,49 @@ func TestSpecToCachePolicy(t *testing.T) {
 			verify: func(t *testing.T, cp *ghost.CachePolicy) {
 				if cp.GraceSeconds != nil || cp.KeepSeconds != nil {
 					t.Errorf("GraceSeconds = %v, KeepSeconds = %v, want nil", cp.GraceSeconds, cp.KeepSeconds)
+				}
+			},
+		},
+		{
+			name: "cacheRuleOverrides",
+			spec: gatewayparamsv1alpha1.VarnishCachePolicySpec{
+				TargetRef:  vcpTargetRef("HTTPRoute", "r", nil),
+				DefaultTTL: durationPtr(60 * time.Second),
+				CacheRuleOverrides: []gatewayparamsv1alpha1.CacheRuleOverride{
+					{
+						Match:     gatewayparamsv1alpha1.CacheRuleMatch{Status: []string{"404", "5xx"}},
+						ForcedTTL: durationPtr(5 * time.Second),
+						Grace:     durationPtr(0),
+					},
+					{
+						Match: gatewayparamsv1alpha1.CacheRuleMatch{
+							ResponseHeaders: []gatewayv1.HTTPHeaderMatch{
+								{Name: "X-Live", Value: "1"},
+								{Name: "Content-Type", Value: "^video/", Type: &regex},
+							},
+						},
+						Uncacheable: true,
+					},
+				},
+			},
+			verify: func(t *testing.T, cp *ghost.CachePolicy) {
+				five, zero := 5, 0
+				want := []ghost.CacheOverride{
+					{
+						Status:           []ghost.StatusRange{{Min: 404, Max: 404}, {Min: 500, Max: 599}},
+						ForcedTTLSeconds: &five,
+						GraceSeconds:     &zero,
+					},
+					{
+						ResponseHeaders: []ghost.HeaderMatch{
+							{Name: "X-Live", Value: "1", Type: ghost.MatchTypeExact},
+							{Name: "Content-Type", Value: "^video/", Type: ghost.MatchTypeRegularExpression},
+						},
+						Uncacheable: true,
+					},
+				}
+				if !reflect.DeepEqual(cp.Overrides, want) {
+					t.Errorf("Overrides = %+v, want %+v", cp.Overrides, want)
 				}
 			},
 		},

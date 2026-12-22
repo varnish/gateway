@@ -16,7 +16,9 @@ A compiled gateway VCL is three pieces, in order:
 2. **User VCL** — whatever you supply through
    `GatewayClassParameters.userVCLConfigMapRef`. Runs in the middle.
 3. **Postamble** — a short `vcl_recv` that executes the deferred
-   `return(pass)` decision. Runs last.
+   `return(pass)` decision, a `vcl_backend_response` that drops failed
+   background fetches so the stale object stays, and a `vcl_backend_error`
+   for route timeouts. Runs last.
 
 If you define `sub vcl_recv` in your VCL, Varnish fuses the
 preamble's, yours, and the postamble's bodies into a single
@@ -32,7 +34,9 @@ your VCL.
 deferred `return(pass)` check won't fire. In practice that only
 matters when ghost wanted to pass and you pre-empted it with your own
 return — at that point you have made an explicit decision and it
-sticks.
+sticks. Likewise, a `return (deliver)` in your `vcl_backend_response`
+lets an error from a background fetch replace the stale object; see
+[Uncacheable responses and stale content](../reference/varnishcachepolicy.md#uncacheable-responses-and-stale-content).
 
 **`vcl_synth` and `vcl_backend_error` are yours.** The preamble's
 `vcl_synth` only decorates responses on the internal

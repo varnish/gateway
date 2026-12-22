@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"regexp"
+	"strconv"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -230,12 +232,85 @@ func (r *VarnishCachePolicyReconciler) validateSpec(vcp *gatewayparamsv1alpha1.V
 		}
 	}
 
+	for i := range spec.CacheRuleOverrides {
+		if err := validateCacheRuleOverride(&spec.CacheRuleOverrides[i]); err != nil {
+			return fmt.Errorf("cacheRuleOverrides[%d]: %w", i, err)
+		}
+	}
+
 	// Target group must be gateway.networking.k8s.io
 	if string(spec.TargetRef.Group) != "gateway.networking.k8s.io" {
 		return fmt.Errorf("targetRef.group must be gateway.networking.k8s.io")
 	}
 
 	return nil
+}
+
+// validateCacheRuleOverride checks one cacheRuleOverrides entry.
+func validateCacheRuleOverride(o *gatewayparamsv1alpha1.CacheRuleOverride) error {
+	if len(o.Match.Status) == 0 && len(o.Match.ResponseHeaders) == 0 {
+		return fmt.Errorf("match needs at least one of status and responseHeaders")
+	}
+	for _, s := range o.Match.Status {
+		if _, err := parseStatusRange(s); err != nil {
+			return err
+		}
+	}
+	for _, h := range o.Match.ResponseHeaders {
+		if h.Type != nil && *h.Type == gatewayv1.HeaderMatchRegularExpression {
+			if _, err := regexp.Compile(h.Value); err != nil {
+				return fmt.Errorf("match.responseHeaders %s: %w", h.Name, err)
+			}
+		}
+	}
+
+	hasSettings := o.DefaultTTL != nil || o.ForcedTTL != nil || o.Grace != nil || o.Keep != nil
+	if o.Uncacheable && hasSettings {
+		return fmt.Errorf("uncacheable is mutually exclusive with defaultTTL, forcedTTL, grace and keep")
+	}
+	if !o.Uncacheable && !hasSettings {
+		return fmt.Errorf("must set uncacheable or at least one of defaultTTL, forcedTTL, grace and keep")
+	}
+	if o.DefaultTTL != nil && o.ForcedTTL != nil {
+		return fmt.Errorf("defaultTTL and forcedTTL are mutually exclusive")
+	}
+	// Ghost works in whole seconds.
+	if o.DefaultTTL != nil && o.DefaultTTL.Duration < time.Second {
+		return fmt.Errorf("defaultTTL must be at least 1s")
+	}
+	if o.ForcedTTL != nil && o.ForcedTTL.Duration < time.Second {
+		return fmt.Errorf("forcedTTL must be at least 1s")
+	}
+	if o.Grace != nil && o.Grace.Duration < 0 {
+		return fmt.Errorf("grace must be non-negative")
+	}
+	if o.Keep != nil && o.Keep.Duration < 0 {
+		return fmt.Errorf("keep must be non-negative")
+	}
+	return nil
+}
+
+var statusRangeRe = regexp.MustCompile(`^(?:([1-5])xx|([1-5][0-9]{2})(?:-([1-5][0-9]{2}))?)$`)
+
+// parseStatusRange parses a status condition: "404", "4xx" or "500-504".
+func parseStatusRange(s string) (ghost.StatusRange, error) {
+	m := statusRangeRe.FindStringSubmatch(s)
+	if m == nil {
+		return ghost.StatusRange{}, fmt.Errorf("match.status %q: want a code (404), a class (4xx) or a range (500-504)", s)
+	}
+	if m[1] != "" {
+		class, _ := strconv.Atoi(m[1])
+		return ghost.StatusRange{Min: class * 100, Max: class*100 + 99}, nil
+	}
+	lo, _ := strconv.Atoi(m[2])
+	hi := lo
+	if m[3] != "" {
+		hi, _ = strconv.Atoi(m[3])
+	}
+	if lo > hi {
+		return ghost.StatusRange{}, fmt.Errorf("match.status %q: range is reversed", s)
+	}
+	return ghost.StatusRange{Min: lo, Max: hi}, nil
 }
 
 // checkConflict checks if another VCP targets the same resource with the same scope.
@@ -491,23 +566,11 @@ func isOlder(a, b *gatewayparamsv1alpha1.VarnishCachePolicy) bool {
 
 // specToCachePolicy converts a VCP spec to a ghost.CachePolicy for routing.json.
 func specToCachePolicy(spec *gatewayparamsv1alpha1.VarnishCachePolicySpec) *ghost.CachePolicy {
-	cp := &ghost.CachePolicy{}
-
-	if spec.DefaultTTL != nil {
-		seconds := int(math.Round(spec.DefaultTTL.Duration.Seconds()))
-		cp.DefaultTTLSeconds = &seconds
-	}
-	if spec.ForcedTTL != nil {
-		seconds := int(math.Round(spec.ForcedTTL.Duration.Seconds()))
-		cp.ForcedTTLSeconds = &seconds
-	}
-	if spec.Grace != nil {
-		seconds := int(math.Round(spec.Grace.Duration.Seconds()))
-		cp.GraceSeconds = &seconds
-	}
-	if spec.Keep != nil {
-		seconds := int(math.Round(spec.Keep.Duration.Seconds()))
-		cp.KeepSeconds = &seconds
+	cp := &ghost.CachePolicy{
+		DefaultTTLSeconds: wholeSeconds(spec.DefaultTTL),
+		ForcedTTLSeconds:  wholeSeconds(spec.ForcedTTL),
+		GraceSeconds:      wholeSeconds(spec.Grace),
+		KeepSeconds:       wholeSeconds(spec.Keep),
 	}
 
 	if spec.CacheKey != nil {
@@ -543,5 +606,46 @@ func specToCachePolicy(spec *gatewayparamsv1alpha1.VarnishCachePolicySpec) *ghos
 		}
 	}
 
+	for i := range spec.CacheRuleOverrides {
+		cp.Overrides = append(cp.Overrides, toCacheOverride(&spec.CacheRuleOverrides[i]))
+	}
+
 	return cp
+}
+
+// toCacheOverride converts a validated cacheRuleOverrides entry.
+func toCacheOverride(o *gatewayparamsv1alpha1.CacheRuleOverride) ghost.CacheOverride {
+	out := ghost.CacheOverride{
+		DefaultTTLSeconds: wholeSeconds(o.DefaultTTL),
+		ForcedTTLSeconds:  wholeSeconds(o.ForcedTTL),
+		GraceSeconds:      wholeSeconds(o.Grace),
+		KeepSeconds:       wholeSeconds(o.Keep),
+		Uncacheable:       o.Uncacheable,
+	}
+	for _, s := range o.Match.Status {
+		if sr, err := parseStatusRange(s); err == nil {
+			out.Status = append(out.Status, sr)
+		}
+	}
+	for _, h := range o.Match.ResponseHeaders {
+		matchType := ghost.MatchTypeExact
+		if h.Type != nil && *h.Type == gatewayv1.HeaderMatchRegularExpression {
+			matchType = ghost.MatchTypeRegularExpression
+		}
+		out.ResponseHeaders = append(out.ResponseHeaders, ghost.HeaderMatch{
+			Name:  string(h.Name),
+			Value: h.Value,
+			Type:  matchType,
+		})
+	}
+	return out
+}
+
+// wholeSeconds rounds an optional duration to seconds; nil stays nil.
+func wholeSeconds(d *metav1.Duration) *int {
+	if d == nil {
+		return nil
+	}
+	seconds := int(math.Round(d.Duration.Seconds()))
+	return &seconds
 }

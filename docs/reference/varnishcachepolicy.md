@@ -43,6 +43,14 @@ spec:
       - name: Authorization
       - name: Cookie
         valueRegex: "session_id|admin_token"
+
+  cacheRuleOverrides:         # first match wins
+    - match:
+        status: ["404", "410"]
+      forcedTTL: 10s
+    - match:
+        status: ["5xx"]
+      uncacheable: true
 ```
 
 ### Fields
@@ -59,6 +67,7 @@ spec:
 | `cacheKey.queryParameters.include` | []string | all | Allowlist of query params in cache key |
 | `cacheKey.queryParameters.exclude` | []string | none | Denylist of query params from cache key |
 | `bypass.headers` | []HeaderCondition | `[]` | Headers that trigger cache bypass |
+| `cacheRuleOverrides` | []CacheRuleOverride | `[]` | Different settings for matching responses, at most 16. See [Response overrides](#response-overrides) |
 
 *Exactly one of `defaultTTL` or `forcedTTL` must be set.
 
@@ -98,20 +107,75 @@ Used when the origin doesn't send Cache-Control headers. Origin headers always t
 
 ### forcedTTL — Operator wins
 
-Overrides origin Cache-Control headers (except `no-store`/`private`, see below).
-Use when you know better than the origin.
+Overrides origin Cache-Control headers. Use when you know better than the origin.
 
 | Origin sends | Result |
 |---|---|
 | No Cache-Control | TTL = `forcedTTL` value |
 | `Cache-Control: max-age=60` | TTL = `forcedTTL` value (ignored) |
+| `Cache-Control: no-store` or `private` | TTL = `forcedTTL` value (ignored) |
 | `Set-Cookie` present | TTL = `forcedTTL` value (header stripped) |
 
-**Cannot override**: `Cache-Control: no-store` and `Cache-Control: private` both
-cause Varnish to mark the response uncacheable before `vcl_backend_response` runs.
-This is a Varnish runtime limitation — `beresp.uncacheable` is write-once-to-true
-and cannot be reverted. In these cases the response is not cached regardless of
-`forcedTTL`.
+**`no-store` and `private` are overridden too.** Do not use `forcedTTL` on a
+route that serves per-user content: one user's response would be served to
+others. Use `bypass`, or `defaultTTL`, which respects both.
+
+## Response overrides
+
+`cacheRuleOverrides` changes the policy's settings for responses that match a
+condition. The rules are evaluated in order against each origin response, and
+the first match wins. A response that matches no rule gets the policy's
+top-level settings.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `match.status` | []string | Codes (`"404"`), classes (`"5xx"`) or inclusive ranges (`"500-504"`). One must match |
+| `match.responseHeaders` | []HTTPHeaderMatch | Response header matches, `Exact` (default) or `RegularExpression`. All must match |
+| `defaultTTL`, `forcedTTL` | Duration | As at the top level, at least `1s`. Mutually exclusive |
+| `grace`, `keep` | Duration | As at the top level |
+| `uncacheable` | bool | Do not cache the response. Mutually exclusive with the other settings |
+
+A rule needs at least one match condition; if it has both `status` and
+`responseHeaders`, both must hold. It also needs `uncacheable` or at least one
+other setting.
+
+What a rule leaves unset comes from the top level. `grace` and `keep` fall back
+one by one. `defaultTTL` and `forcedTTL` fall back as a pair: a rule that sets
+`defaultTTL` in a policy with a top-level `forcedTTL` uses `defaultTTL` only, so
+the origin's Cache-Control applies to the responses it matches.
+
+A short TTL does not shorten `grace`. With a top-level `grace: 5m`, a rule with
+`forcedTTL: 5s` lets a 404 be served stale for up to 5 minutes. Set `grace` in the
+rule too if that is too long.
+
+Rules only see the response. To vary the policy by path, method or another
+property of the request, name the HTTPRoute rule and attach a separate policy to
+it with [`targetRef.sectionName`](#per-rule-targeting).
+
+### Uncacheable responses and stale content
+
+`uncacheable: true` applies whatever the origin's Cache-Control says. The
+response goes to the clients that are waiting for it, and the next request is
+fetched from the origin again.
+
+When an object is in its grace period, clients get the stale object while
+Varnish refreshes it with a background fetch. What the background fetch returns
+decides what happens next:
+
+| Background fetch returns | Result |
+|---|---|
+| A response that may be cached | Replaces the stale object |
+| 5xx, matched by an `uncacheable` rule | Dropped. The stale object is served for the rest of its grace |
+| Any other response matched by an `uncacheable` rule, e.g. a 404 | Replaces the stale object; the next request goes to the origin |
+| Nothing, because the route has no ready endpoints | The stale object is served for the rest of its grace |
+
+So `status: ["5xx"]` with `uncacheable: true` and a long `grace` keeps a page
+up while its origin returns errors. Without such a rule, a 5xx is treated like
+any other response, and with `forcedTTL` it is cached for the full TTL.
+
+A dropped response still runs through your own `vcl_backend_response` first, so
+a `return (retry)` there works. A `return (deliver)` there skips the check, and
+the error then replaces the stale object.
 
 ## Status and Conditions
 
@@ -307,6 +371,41 @@ spec:
 ```
 
 `/pricing?utm_source=google` and `/pricing?utm_source=twitter` share the same cache entry.
+
+### Live Video
+
+Segments never change once published, so they can be cached for long. A 404 for a
+segment usually means that it is about to appear. Playlists are marked by
+content type and must stay fresh.
+
+```yaml
+apiVersion: gateway.varnish-software.com/v1alpha1
+kind: VarnishCachePolicy
+metadata:
+  name: live-video
+spec:
+  targetRef:
+    group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: live-video
+  forcedTTL: 1h
+  grace: 1m
+  cacheRuleOverrides:
+    - match:
+        status: ["404"]
+      forcedTTL: 1s
+      grace: 0s
+    - match:
+        status: ["5xx"]
+      uncacheable: true
+    - match:
+        responseHeaders:
+          - name: Content-Type
+            type: RegularExpression
+            value: "(?i)mpegurl|dash\\+xml"
+      forcedTTL: 2s
+      grace: 2s
+```
 
 ## Interaction with Traffic Splitting
 

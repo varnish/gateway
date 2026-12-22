@@ -30,6 +30,8 @@ targeted scope:
 - **Cache key** — which request headers and query parameters participate.
 - **Bypass** — request conditions (e.g., `Authorization` header, session
   cookie) that force pass mode on a per-request basis.
+- **Response overrides** — different settings, or no caching, for responses
+  with a given status or header.
 
 VCP follows the Gateway API _Inherited Policy_ pattern: Gateway-level
 defaults can be overridden by HTTPRoute-level policies, which in turn can
@@ -76,6 +78,12 @@ looks the policy up and sets `beresp.ttl`, `beresp.grace` and `beresp.keep`.
 The lookup uses the config in force when the response arrives, so a policy
 edited during a fetch applies to that fetch. User VCL runs afterwards and can
 override the result; it must not call the two methods itself.
+
+A failed background fetch must not replace the stale object it was meant to
+refresh. When it gets a 5xx that the policy marks uncacheable, or ghost's own
+"no backends" 500, the postamble's `vcl_backend_response` drops the response with
+`return(abandon)`. It runs after user VCL so that a `return(retry)` there still
+works; `router.keep_stale()` tells it whether to act.
 
 Ghost signals the pass decision via the `X-Ghost-Pass` header rather
 than issuing `return(pass)` itself. A `return(pass)` from the preamble

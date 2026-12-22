@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 )
 
 // VarnishCachePolicy configures caching behavior for routes through a Varnish Gateway.
@@ -68,6 +69,63 @@ type VarnishCachePolicySpec struct {
 	// this policy is active. Matching requests get pass-through behavior.
 	// +optional
 	Bypass *BypassSpec `json:"bypass,omitempty"`
+
+	// CacheRuleOverrides changes the settings above for responses that match a
+	// condition, such as a status code. Rules are evaluated in order and the
+	// first match wins.
+	// +kubebuilder:validation:MaxItems=16
+	// +optional
+	CacheRuleOverrides []CacheRuleOverride `json:"cacheRuleOverrides,omitempty"`
+}
+
+// CacheRuleOverride sets cache parameters for matching origin responses. It
+// must set either uncacheable or at least one of defaultTTL, forcedTTL, grace
+// and keep. What it leaves unset comes from the policy's top-level fields, with
+// defaultTTL and forcedTTL treated as one setting.
+type CacheRuleOverride struct {
+	// Match selects the responses this rule applies to.
+	Match CacheRuleMatch `json:"match"`
+
+	// DefaultTTL is used when the origin does NOT send Cache-Control headers.
+	// Must be at least 1s. Mutually exclusive with ForcedTTL.
+	// +optional
+	DefaultTTL *metav1.Duration `json:"defaultTTL,omitempty"`
+
+	// ForcedTTL overrides origin Cache-Control entirely.
+	// Must be at least 1s. Mutually exclusive with DefaultTTL.
+	// +optional
+	ForcedTTL *metav1.Duration `json:"forcedTTL,omitempty"`
+
+	// Grace is how long to serve the response stale while revalidating.
+	// +optional
+	Grace *metav1.Duration `json:"grace,omitempty"`
+
+	// Keep is how long to keep the response past its TTL and grace.
+	// +optional
+	Keep *metav1.Duration `json:"keep,omitempty"`
+
+	// Uncacheable keeps matching responses out of the cache, whatever the origin's
+	// Cache-Control says. A 5xx response to a background fetch is dropped, so
+	// clients keep getting the stale object for the rest of its grace.
+	// Mutually exclusive with the other settings.
+	// +optional
+	Uncacheable bool `json:"uncacheable,omitempty"`
+}
+
+// CacheRuleMatch selects origin responses. At least one condition is required,
+// and all conditions given must hold. To select by request, attach a separate
+// policy to an HTTPRoute rule through targetRef.sectionName.
+type CacheRuleMatch struct {
+	// Status matches the response status against any of the entries: a code
+	// ("404"), a class ("5xx") or an inclusive range ("500-504").
+	// +kubebuilder:validation:MaxItems=16
+	// +optional
+	Status []string `json:"status,omitempty"`
+
+	// ResponseHeaders matches response headers. All entries must match.
+	// +kubebuilder:validation:MaxItems=16
+	// +optional
+	ResponseHeaders []gatewayv1.HTTPHeaderMatch `json:"responseHeaders,omitempty"`
 }
 
 // CacheKeySpec controls cache key composition.
