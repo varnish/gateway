@@ -612,13 +612,14 @@ fn apply_cache_policy_headers(
 
     // Set grace and keep (bridge to vcl_backend_response via bereq).
     // Must unset first since set_header() appends a header slot.
-    if cache_policy.grace_seconds > 0 {
+    // An explicit 0 is bridged too: it must override Varnish's defaults.
+    if let Some(grace) = cache_policy.grace_seconds {
         http.unset_header("X-Ghost-Grace");
-        let _ = http.set_header("X-Ghost-Grace", &format!("{}s", cache_policy.grace_seconds));
+        let _ = http.set_header("X-Ghost-Grace", &format!("{}s", grace));
     }
-    if cache_policy.keep_seconds > 0 {
+    if let Some(keep) = cache_policy.keep_seconds {
         http.unset_header("X-Ghost-Keep");
-        let _ = http.set_header("X-Ghost-Keep", &format!("{}s", cache_policy.keep_seconds));
+        let _ = http.set_header("X-Ghost-Keep", &format!("{}s", keep));
     }
 
     // Cache key customization

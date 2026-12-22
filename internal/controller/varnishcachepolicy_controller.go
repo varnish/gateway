@@ -501,10 +501,12 @@ func specToCachePolicy(spec *gatewayparamsv1alpha1.VarnishCachePolicySpec) *ghos
 		cp.ForcedTTLSeconds = &seconds
 	}
 	if spec.Grace != nil {
-		cp.GraceSeconds = int(math.Round(spec.Grace.Duration.Seconds()))
+		seconds := int(math.Round(spec.Grace.Duration.Seconds()))
+		cp.GraceSeconds = &seconds
 	}
 	if spec.Keep != nil {
-		cp.KeepSeconds = int(math.Round(spec.Keep.Duration.Seconds()))
+		seconds := int(math.Round(spec.Keep.Duration.Seconds()))
+		cp.KeepSeconds = &seconds
 	}
 
 	if spec.CacheKey != nil {
