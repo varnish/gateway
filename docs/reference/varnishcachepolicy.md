@@ -26,7 +26,7 @@ spec:
   # forcedTTL: 1h
 
   grace: 30s                 # serve stale while revalidating (0s disables; unset = Varnish default, 10s)
-  keep: 24h                  # serve stale when backend is down (default: 0)
+  keep: 24h                  # serve stale when backend is down (0s disables; unset = Varnish default, 0s)
 
   cacheKey:
     headers:
@@ -62,7 +62,7 @@ spec:
 | `defaultTTL` | Duration | required* | TTL when origin sends no Cache-Control. Origin headers take precedence |
 | `forcedTTL` | Duration | required* | Forced TTL, ignores origin Cache-Control entirely |
 | `grace` | Duration | Varnish `default_grace` (10s) | Serve stale while revalidating (equivalent to `stale-while-revalidate`). `0s` disables |
-| `keep` | Duration | Varnish `default_keep` (0s) | Serve stale when backend is down (equivalent to `stale-if-error`) |
+| `keep` | Duration | Varnish `default_keep` (0s) | Serve stale when backend is down (equivalent to `stale-if-error`). `0s` disables |
 | `cacheKey.headers` | []string | `[]` | Request headers to include in cache key |
 | `cacheKey.queryParameters.include` | []string | all | Allowlist of query params in cache key |
 | `cacheKey.queryParameters.exclude` | []string | none | Denylist of query params from cache key |
