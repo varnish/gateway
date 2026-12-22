@@ -322,6 +322,7 @@ func searchString(s, substr string) bool {
 // --- TestSpecToCachePolicy ---
 
 func TestSpecToCachePolicy(t *testing.T) {
+	regex := gatewayv1.HeaderMatchRegularExpression
 	tests := []struct {
 		name   string
 		spec   gatewayparamsv1alpha1.VarnishCachePolicySpec
@@ -416,7 +417,10 @@ func TestSpecToCachePolicy(t *testing.T) {
 					},
 					{
 						Match: gatewayparamsv1alpha1.CacheRuleMatch{
-							ResponseHeaders: []gatewayv1.HTTPHeaderMatch{{Name: "X-Live", Value: "1"}},
+							ResponseHeaders: []gatewayv1.HTTPHeaderMatch{
+								{Name: "X-Live", Value: "1"},
+								{Name: "Content-Type", Value: "^video/", Type: &regex},
+							},
 						},
 						Uncacheable: true,
 					},
@@ -431,8 +435,11 @@ func TestSpecToCachePolicy(t *testing.T) {
 						GraceSeconds:     &zero,
 					},
 					{
-						ResponseHeaders: []ghost.HeaderMatch{{Name: "X-Live", Value: "1", Type: ghost.MatchTypeExact}},
-						Uncacheable:     true,
+						ResponseHeaders: []ghost.HeaderMatch{
+							{Name: "X-Live", Value: "1", Type: ghost.MatchTypeExact},
+							{Name: "Content-Type", Value: "^video/", Type: ghost.MatchTypeRegularExpression},
+						},
+						Uncacheable: true,
 					},
 				}
 				if !reflect.DeepEqual(cp.Overrides, want) {
