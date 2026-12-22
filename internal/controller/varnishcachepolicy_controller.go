@@ -380,13 +380,14 @@ func (r *VarnishCachePolicyReconciler) SetupWithManager(mgr ctrl.Manager) error 
 		Complete(r)
 }
 
-// ResolveCachePolicyForRoute looks up VCPs and returns the CachePolicy for a route.
+// ResolveCachePolicyForRoute looks up VCPs and returns the CachePolicy for a route
+// and the "namespace/name" of the VCP it comes from.
 // Precedence: rule-level VCP > route-level VCP > gateway-level VCP.
-// Returns nil if no VCP applies (route stays in pass mode).
-func ResolveCachePolicyForRoute(ctx context.Context, c client.Client, route *gatewayv1.HTTPRoute, gateway *gatewayv1.Gateway, ruleName string) *ghost.CachePolicy {
+// Returns a nil policy if no VCP applies (route stays in pass mode).
+func ResolveCachePolicyForRoute(ctx context.Context, c client.Client, route *gatewayv1.HTTPRoute, gateway *gatewayv1.Gateway, ruleName string) (string, *ghost.CachePolicy) {
 	var vcpList gatewayparamsv1alpha1.VarnishCachePolicyList
 	if err := c.List(ctx, &vcpList, client.InNamespace(route.Namespace)); err != nil {
-		return nil
+		return "", nil
 	}
 
 	// Also check gateway namespace for gateway-level VCPs
@@ -455,10 +456,10 @@ func ResolveCachePolicyForRoute(ctx context.Context, c client.Client, route *gat
 	case gatewayVCP != nil:
 		winner = gatewayVCP
 	default:
-		return nil
+		return "", nil
 	}
 
-	return specToCachePolicy(&winner.Spec)
+	return winner.Namespace + "/" + winner.Name, specToCachePolicy(&winner.Spec)
 }
 
 // isVCPAccepted checks if a VCP has been accepted (status condition) for its

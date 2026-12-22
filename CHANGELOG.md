@@ -46,6 +46,14 @@ Per-route VCL is a preview and is off by default.
   indefinitely. Making both timeouts configurable, and restoring an overall
   deadline, is tracked in #115.
 
+- **A cache policy is stored once in `routing.json` and `ghost.json`.** It
+  used to be copied into every route it applied to, so a Gateway-level
+  VarnishCachePolicy grew the gateway's ConfigMap with every route. Policies now
+  live in a `cache_policies` table and routes refer to them by name. The
+  operator and the chaperone image must be upgraded together, as the Helm chart
+  does: a chaperone of an older version cannot read the new format and keeps its
+  last good routing until it is replaced.
+
 ### Fixed
 
 - **An explicit `grace: 0s` or `keep: 0s` on a VarnishCachePolicy now means

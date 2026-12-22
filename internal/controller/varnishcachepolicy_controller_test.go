@@ -1156,7 +1156,7 @@ func TestResolveCachePolicyForRoute(t *testing.T) {
 
 	t.Run("no VCPs returns nil", func(t *testing.T) {
 		c := fake.NewClientBuilder().WithScheme(scheme).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
+		_, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
 		if cp != nil {
 			t.Fatal("expected nil, got policy")
 		}
@@ -1172,7 +1172,7 @@ func TestResolveCachePolicyForRoute(t *testing.T) {
 		vcp.Status.Ancestors[0].Conditions[0].ObservedGeneration = 1
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(vcp).Build()
-		if cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, ""); cp != nil {
+		if _, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, ""); cp != nil {
 			t.Fatalf("expected nil for stale-generation VCP, got %+v", cp)
 		}
 	})
@@ -1186,7 +1186,7 @@ func TestResolveCachePolicyForRoute(t *testing.T) {
 		vcp.Status.Ancestors[0].Conditions[0].ObservedGeneration = 2
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(vcp).Build()
-		if cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, ""); cp == nil {
+		if _, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, ""); cp == nil {
 			t.Fatal("expected policy for current-generation VCP, got nil")
 		}
 	})
@@ -1198,7 +1198,7 @@ func TestResolveCachePolicyForRoute(t *testing.T) {
 		}, metav1.Now())
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(vcp).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
+		_, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
 		if cp == nil {
 			t.Fatal("expected policy, got nil")
 		}
@@ -1219,7 +1219,7 @@ func TestResolveCachePolicyForRoute(t *testing.T) {
 		}, now)
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(gwVCP, routeVCP).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
+		_, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
 		if cp == nil {
 			t.Fatal("expected policy, got nil")
 		}
@@ -1243,7 +1243,7 @@ func TestResolveCachePolicyForRoute(t *testing.T) {
 		}, now)
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(routeVCP, ruleVCP).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "rule-0")
+		_, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "rule-0")
 		if cp == nil {
 			t.Fatal("expected policy, got nil")
 		}
@@ -1276,7 +1276,7 @@ func TestResolveCachePolicyForRoute(t *testing.T) {
 		}
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(notAccepted).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
+		_, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
 		if cp != nil {
 			t.Fatal("expected nil for non-accepted VCP")
 		}
@@ -1289,7 +1289,7 @@ func TestResolveCachePolicyForRoute(t *testing.T) {
 		}, metav1.Now())
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(ruleVCP).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "rule-1")
+		_, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "rule-1")
 		if cp != nil {
 			t.Fatal("expected nil for mismatched rule name")
 		}
@@ -1307,7 +1307,7 @@ func TestResolveCachePolicyForRoute(t *testing.T) {
 		}, now)
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(olderVCP, newerVCP).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
+		_, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
 		if cp == nil {
 			t.Fatal("expected policy, got nil")
 		}
@@ -1323,7 +1323,7 @@ func TestResolveCachePolicyForRoute(t *testing.T) {
 		}, metav1.Now())
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(routeVCP).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, nil, "")
+		_, cp := ResolveCachePolicyForRoute(context.Background(), c, route, nil, "")
 		if cp == nil {
 			t.Fatal("expected policy, got nil")
 		}
@@ -1374,7 +1374,7 @@ func TestResolveCachePolicyForRoute_CrossNamespace(t *testing.T) {
 		})
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(foreign).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
+		_, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
 		if cp != nil {
 			t.Fatal("expected nil: gateway VCP from a different namespace must not apply")
 		}
@@ -1387,9 +1387,12 @@ func TestResolveCachePolicyForRoute_CrossNamespace(t *testing.T) {
 		})
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(legit).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
+		name, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
 		if cp == nil {
 			t.Fatal("expected policy from gateway-namespace VCP")
+		}
+		if name != "platform/gw-vcp" {
+			t.Errorf("name = %q, want platform/gw-vcp", name)
 		}
 		if cp.DefaultTTLSeconds == nil || *cp.DefaultTTLSeconds != 90 {
 			t.Errorf("DefaultTTLSeconds = %v, want 90", cp.DefaultTTLSeconds)
@@ -1405,7 +1408,7 @@ func TestResolveCachePolicyForRoute_CrossNamespace(t *testing.T) {
 		})
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(foreign).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
+		_, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
 		if cp != nil {
 			t.Fatal("expected nil: route VCP from a different namespace must not apply")
 		}
@@ -1418,7 +1421,7 @@ func TestResolveCachePolicyForRoute_CrossNamespace(t *testing.T) {
 		})
 
 		c := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(legit).Build()
-		cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
+		_, cp := ResolveCachePolicyForRoute(context.Background(), c, route, gateway, "")
 		if cp == nil {
 			t.Fatal("expected policy from route-namespace VCP")
 		}
@@ -1533,5 +1536,40 @@ func assertVCPCondition(t *testing.T, vcp *gatewayparamsv1alpha1.VarnishCachePol
 	}
 	if cond.Reason != reason {
 		t.Errorf("condition reason = %q, want %q", cond.Reason, reason)
+	}
+}
+
+// TestAttachCachePolicies checks that a Gateway-level policy covering several
+// routes is returned once and referenced by name.
+func TestAttachCachePolicies(t *testing.T) {
+	gwVCP := &gatewayparamsv1alpha1.VarnishCachePolicy{
+		ObjectMeta: metav1.ObjectMeta{Name: "gw-vcp", Namespace: "default"},
+		Spec: gatewayparamsv1alpha1.VarnishCachePolicySpec{
+			TargetRef:  vcpTargetRef("Gateway", "gw", nil),
+			DefaultTTL: durationPtr(60 * time.Second),
+		},
+		Status: gatewayparamsv1alpha1.VarnishCachePolicyStatus{
+			Ancestors: []gatewayparamsv1alpha1.VarnishCachePolicyAncestorStatus{{
+				Conditions: []metav1.Condition{{Type: "Accepted", Status: metav1.ConditionTrue}},
+			}},
+		},
+	}
+	r := &HTTPRouteReconciler{Client: fake.NewClientBuilder().WithScheme(newTestScheme()).WithRuntimeObjects(gwVCP).Build()}
+	gateway := &gatewayv1.Gateway{ObjectMeta: metav1.ObjectMeta{Name: "gw", Namespace: "default"}}
+	httpRoutes := []gatewayv1.HTTPRoute{
+		{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "default"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "b", Namespace: "default"}},
+	}
+	collected := []ghost.Route{{RouteName: "default/a"}, {RouteName: "default/b"}, {RouteName: "default/unknown"}}
+
+	policies := r.attachCachePolicies(context.Background(), collected, httpRoutes, gateway)
+
+	if len(policies) != 1 || policies["default/gw-vcp"] == nil {
+		t.Fatalf("policies = %v, want only default/gw-vcp", policies)
+	}
+	for i, want := range []string{"default/gw-vcp", "default/gw-vcp", ""} {
+		if collected[i].CachePolicy != want {
+			t.Errorf("%s: CachePolicy = %q, want %q", collected[i].RouteName, collected[i].CachePolicy, want)
+		}
 	}
 }

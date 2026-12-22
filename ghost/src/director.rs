@@ -19,9 +19,9 @@ use varnish::vcl::{
 };
 
 use crate::backend_pool::BackendPool;
+use crate::cache_policy::{compile_cache_policies, CachePolicyMap, CompiledCachePolicy};
 use crate::config::{
-    BackendGroup, CachePolicy, Config, HeaderMatch, MatchType, PathMatch, PathMatchType,
-    QueryParamMatch, Route,
+    BackendGroup, Config, HeaderMatch, MatchType, PathMatch, PathMatchType, QueryParamMatch, Route,
 };
 use crate::internal_error_backend::{InternalErrorBackend, InternalErrorBody};
 use crate::not_found_backend::{NotFoundBackend, NotFoundBody};
@@ -45,7 +45,7 @@ pub struct WeightedBackendGroup {
 /// The `regex` crate renders syntax errors over several lines (pattern, caret,
 /// description). Only the final description line is kept, since the pattern
 /// is already quoted, so the message fits on one VSL / log line.
-fn compile_regex(pattern: &str) -> Result<Regex, String> {
+pub(crate) fn compile_regex(pattern: &str) -> Result<Regex, String> {
     Regex::new(pattern).map_err(|e| {
         let msg = e.to_string();
         let summary = msg
@@ -220,9 +220,7 @@ pub struct RouteEntry {
     pub priority: i32,
     pub rule_index: i32,
     /// Cache policy from VarnishCachePolicy. None means pass-through (no caching).
-    pub cache_policy: Option<crate::config::CachePolicy>,
-    /// Pre-compiled bypass header rules (extracted from cache_policy at config load time).
-    pub bypass_headers: Vec<BypassHeaderCompiled>,
+    pub cache_policy: Option<Arc<CompiledCachePolicy>>,
     /// Effective route timeout in milliseconds, bridged to bereq via X-Ghost-Timeout.
     pub backend_timeout_ms: Option<u32>,
 }
@@ -279,29 +277,8 @@ struct CompiledRoute {
     headers: Vec<HeaderMatchCompiled>,
     query_params: Vec<QueryParamMatchCompiled>,
     /// `None` when the route has no cache policy, or when its policy had to be
-    /// dropped because a bypass rule could not be compiled.
-    cache_policy: Option<CachePolicy>,
-    bypass_headers: Vec<BypassHeaderCompiled>,
-}
-
-/// Pre-compile a cache policy's bypass header rules (avoids per-request compilation).
-fn compile_bypass_headers(cp: &CachePolicy) -> Result<Vec<BypassHeaderCompiled>, String> {
-    cp.bypass_headers
-        .iter()
-        .map(|bh| match &bh.value_regex {
-            None => Ok(BypassHeaderCompiled::Present {
-                name: bh.name.clone(),
-            }),
-            Some(pattern) => {
-                let re = compile_regex(pattern)
-                    .map_err(|e| format!("invalid bypass header '{}': {}", bh.name, e))?;
-                Ok(BypassHeaderCompiled::Regex {
-                    name: bh.name.clone(),
-                    regex: Arc::new(re),
-                })
-            }
-        })
-        .collect()
+    /// dropped because it could not be compiled.
+    cache_policy: Option<Arc<CompiledCachePolicy>>,
 }
 
 /// Compile the regexes of one route.
@@ -317,13 +294,14 @@ fn compile_bypass_headers(cp: &CachePolicy) -> Result<Vec<BypassHeaderCompiled>,
 ///   either hijack traffic or guess. Dropping an invalid rule is what the
 ///   Gateway API prescribes for partially invalid routes; requests fall
 ///   through to the remaining routes of the vhost, or 404.
-/// - **Cache policy bypass rule**: the route keeps routing, but its cache
-///   policy is discarded so every request on it is passed (not cached).
-///   Bypass rules exist to keep requests (e.g. authenticated ones) out of the
-///   cache; when one can't be evaluated, caching nothing is the safe default
-///   and matches ghost's behavior for routes without a policy. The second
+/// - **Cache policy** (see [`compile_cache_policies`]): the route keeps
+///   routing, but its cache policy is discarded so every request on it is
+///   passed, matching ghost's behavior for routes without a policy. The second
 ///   tuple element carries the reason.
-fn compile_route(route: &Route) -> Result<(CompiledRoute, Option<String>), String> {
+fn compile_route(
+    route: &Route,
+    policies: &CachePolicyMap,
+) -> Result<(CompiledRoute, Option<String>), String> {
     let path_match = route
         .path_match
         .as_ref()
@@ -345,11 +323,11 @@ fn compile_route(route: &Route) -> Result<(CompiledRoute, Option<String>), Strin
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| format!("invalid query param match: {}", e))?;
 
-    let (cache_policy, bypass_headers, warning) = match &route.cache_policy {
-        None => (None, Vec::new(), None),
-        Some(cp) => match compile_bypass_headers(cp) {
-            Ok(bypass) => (Some(cp.clone()), bypass, None),
-            Err(e) => (None, Vec::new(), Some(e)),
+    let (cache_policy, warning) = match &route.cache_policy {
+        None => (None, None),
+        Some(name) => match policies.get(name) {
+            Some(cp) => (Some(Arc::clone(cp)), None),
+            None => (None, Some(format!("cache policy {} is unusable", name))),
         },
     };
 
@@ -359,7 +337,6 @@ fn compile_route(route: &Route) -> Result<(CompiledRoute, Option<String>), Strin
             headers,
             query_params,
             cache_policy,
-            bypass_headers,
         },
         warning,
     ))
@@ -373,6 +350,7 @@ fn compile_route(route: &Route) -> Result<(CompiledRoute, Option<String>), Strin
 fn compile_vhost_routes<'a>(
     hostname: &str,
     routes: &'a [Route],
+    policies: &CachePolicyMap,
 ) -> (Vec<(&'a Route, CompiledRoute)>, Vec<String>) {
     let mut kept = Vec::with_capacity(routes.len());
     let mut problems = Vec::new();
@@ -382,7 +360,7 @@ fn compile_vhost_routes<'a>(
             Some(name) => format!("vhost {} route {} ({})", hostname, i, name),
             None => format!("vhost {} route {}", hostname, i),
         };
-        match compile_route(route) {
+        match compile_route(route, policies) {
             Ok((compiled, None)) => kept.push((route, compiled)),
             Ok((compiled, Some(warning))) => {
                 problems.push(format!(
@@ -425,12 +403,18 @@ pub fn build_vhost_directors(
     let mut exact = HashMap::new();
     let mut wildcards = Vec::new();
 
+    let (cache_policies, problems) = compile_cache_policies(&config.cache_policies);
+    for msg in &problems {
+        report_degraded_route(ctx, msg);
+    }
+
     // First pass: build routes and populate backend pool
     let mut vhost_routes: HashMap<String, Vec<RouteEntry>> = HashMap::new();
 
     // Process vhosts
     for (hostname, vhost) in &config.vhosts {
-        let (compiled_routes, problems) = compile_vhost_routes(hostname, &vhost.routes);
+        let (compiled_routes, problems) =
+            compile_vhost_routes(hostname, &vhost.routes, &cache_policies);
         for msg in &problems {
             report_degraded_route(ctx, msg);
         }
@@ -458,7 +442,6 @@ pub fn build_vhost_directors(
                 priority: route.priority,
                 rule_index: route.rule_index,
                 cache_policy: compiled.cache_policy,
-                bypass_headers: compiled.bypass_headers,
                 backend_timeout_ms: route.backend_timeout_ms,
             });
         }
@@ -489,7 +472,6 @@ pub fn build_vhost_directors(
                 priority: 0,
                 rule_index: i32::MAX,
                 cache_policy: None,
-                bypass_headers: Vec::new(),
                 backend_timeout_ms: None,
             });
         }
@@ -1214,7 +1196,8 @@ mod tests {
             "priority": 300,
         })));
 
-        let (kept, problems) = compile_vhost_routes("api.example.com", &routes);
+        let (kept, problems) =
+            compile_vhost_routes("api.example.com", &routes, &CachePolicyMap::new());
 
         let kept_names: Vec<_> = kept
             .iter()
@@ -1241,49 +1224,40 @@ mod tests {
     }
 
     #[test]
-    fn test_compile_route_bad_bypass_regex_disables_caching_only() {
+    fn test_unusable_cache_policy_disables_caching_only() {
+        let (policies, _) = compile_cache_policies(
+            &serde_json::from_value(serde_json::json!({
+                "default/bad": {"bypass_headers": [{"name": "Cookie", "value_regex": "(unclosed"}]},
+                "default/good": {"default_ttl_seconds": 60}
+            }))
+            .unwrap(),
+        );
+        let route = |name: &str, path: &str, policy: &str| {
+            route_from_json(serde_json::json!({
+                "route_name": name,
+                "path_match": {"type": "PathPrefix", "value": path},
+                "backend_groups": backend_groups_json(),
+                "priority": 100,
+                "cache_policy": policy
+            }))
+        };
         let routes = vec![
-            route_from_json(serde_json::json!({
-                "route_name": "default/bad-bypass",
-                "path_match": {"type": "PathPrefix", "value": "/private"},
-                "backend_groups": backend_groups_json(),
-                "priority": 100,
-                "cache_policy": {
-                    "default_ttl_seconds": 60,
-                    "bypass_headers": [
-                        {"name": "Authorization"},
-                        {"name": "Cookie", "value_regex": r"\Qsession\E"}
-                    ]
-                }
-            })),
-            route_from_json(serde_json::json!({
-                "route_name": "default/good-cache",
-                "path_match": {"type": "PathPrefix", "value": "/public"},
-                "backend_groups": backend_groups_json(),
-                "priority": 100,
-                "cache_policy": {
-                    "default_ttl_seconds": 60,
-                    "bypass_headers": [{"name": "Cookie", "value_regex": "session="}]
-                }
-            })),
+            route("default/bad-policy", "/private", "default/bad"),
+            route("default/no-policy", "/missing", "default/absent"),
+            route("default/good-policy", "/public", "default/good"),
         ];
 
-        let (kept, problems) = compile_vhost_routes("www.example.com", &routes);
+        let (kept, problems) = compile_vhost_routes("www.example.com", &routes, &policies);
 
-        // Both routes still route; only the bad one loses its cache policy.
-        assert_eq!(kept.len(), 2);
-        assert_eq!(problems.len(), 1);
-        assert!(problems[0].contains("default/bad-bypass"));
+        // Every route still routes; only the unusable policies are dropped.
+        assert_eq!(kept.len(), 3);
+        assert_eq!(problems.len(), 2);
+        assert!(problems[0].contains("default/bad-policy"));
         assert!(problems[0].contains("requests on this route are passed"));
-
-        let (_, bad) = &kept[0];
-        assert!(bad.cache_policy.is_none());
-        assert!(bad.bypass_headers.is_empty());
-        assert!(bad.path_match.as_ref().unwrap().matches("/private/x"));
-
-        let (_, good) = &kept[1];
-        assert!(good.cache_policy.is_some());
-        assert_eq!(good.bypass_headers.len(), 1);
+        assert!(problems[1].contains("default/no-policy"));
+        assert!(kept[0].1.cache_policy.is_none());
+        assert!(kept[1].1.cache_policy.is_none());
+        assert!(kept[2].1.cache_policy.is_some());
     }
 
     #[test]

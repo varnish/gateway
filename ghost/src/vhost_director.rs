@@ -12,6 +12,7 @@ use varnish::vcl::{
 };
 
 use crate::backend_pool::BackendPool;
+use crate::cache_policy::CompiledCachePolicy;
 use crate::config::RouteFilters;
 use crate::director::{
     strip_port, BypassHeaderCompiled, PathMatchCompiled, RouteEntry, WeightedBackendGroup,
@@ -31,8 +32,7 @@ pub struct RouteMatchResult<'a> {
     pub matched_path: Option<&'a PathMatchCompiled>,
     pub route_name: Option<&'a str>,
     pub vcl_slot: Option<u32>,
-    pub cache_policy: Option<&'a crate::config::CachePolicy>,
-    pub bypass_headers: &'a [crate::director::BypassHeaderCompiled],
+    pub cache_policy: Option<&'a CompiledCachePolicy>,
     pub backend_timeout_ms: Option<u32>,
 }
 
@@ -543,8 +543,7 @@ fn match_routes<'a>(
             matched_path: route.path_match.as_ref(),
             route_name: route.route_name.as_deref(),
             vcl_slot: route.vcl_slot,
-            cache_policy: route.cache_policy.as_ref(),
-            bypass_headers: &route.bypass_headers,
+            cache_policy: route.cache_policy.as_deref(),
             backend_timeout_ms: route.backend_timeout_ms,
         });
     }
@@ -577,7 +576,7 @@ fn apply_cache_policy_headers(
     };
 
     // Check bypass rules using pre-compiled regexes from config load
-    for bypass in match_result.bypass_headers {
+    for bypass in &cache_policy.bypass_headers {
         match bypass {
             BypassHeaderCompiled::Present { name } => {
                 if http.header(name).is_some() {
@@ -1199,7 +1198,6 @@ mod tests {
             priority: 100,
             rule_index: 0,
             cache_policy: None,
-            bypass_headers: Vec::new(),
             backend_timeout_ms: None,
         }];
 
@@ -1228,7 +1226,6 @@ mod tests {
             priority: 100,
             rule_index: 0,
             cache_policy: None,
-            bypass_headers: Vec::new(),
             backend_timeout_ms: None,
         }];
 
@@ -1260,7 +1257,6 @@ mod tests {
                 priority: 100,
                 rule_index: 0,
                 cache_policy: None,
-                bypass_headers: Vec::new(),
                 backend_timeout_ms: None,
             }],
             backend_pool.clone(),
@@ -1361,7 +1357,6 @@ mod tests {
             route_name: Some("default/my-route"),
             vcl_slot: None,
             cache_policy: None,
-            bypass_headers: &[],
             backend_timeout_ms: None,
         };
 

@@ -27,6 +27,16 @@ shell {
     cat > ${tmpdir}/ghost.json <<EOF
 {
     "version": 2,
+    "cache_policies": {
+        "default/bad": {
+            "default_ttl_seconds": 60,
+            "bypass_headers": [{"name": "Cookie", "value_regex": "(unclosed"}]
+        },
+        "default/good": {
+            "default_ttl_seconds": 60,
+            "bypass_headers": [{"name": "Cookie", "value_regex": "session="}]
+        }
+    },
     "vhosts": {
         "api.example.com": {
             "routes": [
@@ -53,20 +63,14 @@ shell {
                     "path_match": {"type": "PathPrefix", "value": "/private"},
                     "backend_groups": [{"weight": 100, "backends": [{"address": "${s2_addr}", "port": ${s2_port}}]}],
                     "priority": 100,
-                    "cache_policy": {
-                        "default_ttl_seconds": 60,
-                        "bypass_headers": [{"name": "Cookie", "value_regex": "(unclosed"}]
-                    }
+                    "cache_policy": "default/bad"
                 },
                 {
                     "route_name": "default/good-cache",
                     "path_match": {"type": "PathPrefix", "value": "/public"},
                     "backend_groups": [{"weight": 100, "backends": [{"address": "${s3_addr}", "port": ${s3_port}}]}],
                     "priority": 100,
-                    "cache_policy": {
-                        "default_ttl_seconds": 60,
-                        "bypass_headers": [{"name": "Cookie", "value_regex": "session="}]
-                    }
+                    "cache_policy": "default/good"
                 }
             ]
         }
@@ -120,7 +124,8 @@ logexpect l1 -v v1 -g raw {
 } -start
 
 logexpect l2 -v v1 -g raw {
-    expect * * Error "default/bad-bypass.*invalid bypass header .Cookie.: invalid regex.*requests on this route are passed"
+    expect * * Error "cache policy default/bad: invalid bypass header .Cookie.: invalid regex"
+    expect * * Error "default/bad-bypass.*cache policy default/bad is unusable.*requests on this route are passed"
 } -start
 
 # The reload succeeds despite the bad routes.

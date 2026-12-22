@@ -891,3 +891,38 @@ func TestGenerateBackendTimeoutPassthrough(t *testing.T) {
 		t.Errorf("/untimed: BackendTimeoutMs = %d, want 0", got)
 	}
 }
+
+// TestGenerateCachePolicies checks that a policy shared by several routes is
+// carried once, by name, from routing.json to ghost.json.
+func TestGenerateCachePolicies(t *testing.T) {
+	routing, err := ParseRoutingConfig([]byte(`{
+		"version": 2,
+		"cache_policies": {"default/shared": {"default_ttl_seconds": 60, "grace_seconds": 0}},
+		"vhosts": {"example.com": {"routes": [
+			{"service": "a", "namespace": "default", "port": 80, "weight": 1, "priority": 2, "cache_policy": "default/shared"},
+			{"service": "b", "namespace": "default", "port": 80, "weight": 1, "priority": 1, "cache_policy": "default/shared"}
+		]}}
+	}`))
+	if err != nil {
+		t.Fatalf("ParseRoutingConfig: %v", err)
+	}
+
+	config := Generate(routing, ServiceEndpoints{})
+
+	if len(config.CachePolicies) != 1 {
+		t.Fatalf("len(CachePolicies) = %d, want 1", len(config.CachePolicies))
+	}
+	cp := config.CachePolicies["default/shared"]
+	if cp == nil || cp.DefaultTTLSeconds == nil || *cp.DefaultTTLSeconds != 60 || cp.GraceSeconds == nil || *cp.GraceSeconds != 0 {
+		t.Errorf("CachePolicies[default/shared] = %+v", cp)
+	}
+	routes := config.VHosts["example.com"].Routes
+	if len(routes) != 2 {
+		t.Fatalf("len(routes) = %d, want 2", len(routes))
+	}
+	for _, r := range routes {
+		if r.CachePolicy != "default/shared" {
+			t.Errorf("route priority %d: CachePolicy = %q, want default/shared", r.Priority, r.CachePolicy)
+		}
+	}
+}

@@ -31,6 +31,7 @@ fn local_socket<'a>(ctx: &'a Ctx<'a>) -> Option<&'a str> {
 }
 
 mod backend_pool;
+mod cache_policy;
 mod config;
 mod director;
 mod external_backend;

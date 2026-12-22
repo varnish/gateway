@@ -91,12 +91,14 @@ func (g *cacheGateway) writeConfig(policies map[string]*ghost.CachePolicy, hasBa
 		backends = append(backends, ghost.Backend{Address: g.origin.IP.String(), Port: g.origin.Port})
 	}
 	var routes []ghost.RouteBackends
+	cfg.CachePolicies = make(map[string]*ghost.CachePolicy, len(policies))
 	for path, cp := range policies {
+		cfg.CachePolicies["default"+path] = cp
 		routes = append(routes, ghost.RouteBackends{
 			PathMatch:     &ghost.PathMatch{Type: ghost.PathMatchExact, Value: path},
 			BackendGroups: []ghost.BackendGroup{{Weight: 100, Backends: backends}},
 			Priority:      100,
-			CachePolicy:   cp,
+			CachePolicy:   "default" + path,
 		})
 	}
 	cfg.VHosts[cacheTestHost] = ghost.VHostConfig{Routes: routes}
