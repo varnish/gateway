@@ -89,6 +89,12 @@ Per-route VCL is a preview and is off by default.
   cache are still served while a route has no endpoints, through their grace
   period too.
 
+- **The `forcedTTL` docs were wrong about `no-store` and `private`.** The
+  v0.21.0 notes and the VarnishCachePolicy reference said that `forcedTTL`
+  cannot override `Cache-Control: no-store` or `private`. It does, and did
+  before this release: the behaviour is unchanged, only the docs are corrected.
+  Do not use `forcedTTL` on routes that return per-user content.
+
 - **Ghost no longer keeps the config path in process-global state.** A VMOD
   `.so` is `dlopen`ed once per process, so every VCL importing ghost shared one
   `ghost.init()` slot and the most recently loaded VCL won. The path is now a
