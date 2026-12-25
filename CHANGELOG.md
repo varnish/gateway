@@ -14,8 +14,31 @@ gateway VCL can import xkey tag invalidation, vsthrottle rate limiting, OIDC aut
 dynamic backends through reqwest, and more, without building a custom image.
 Per-route VCL is a preview and is off by default.
 
+### CRD changes
+
+Helm does not upgrade CRDs. Apply them before upgrading the release:
+
+```bash
+helm pull oci://ghcr.io/varnish/charts/varnish-gateway --version vX.Y.Z --untar
+kubectl apply -f varnish-gateway/crds/
+```
+
+- `VarnishVCLPolicy` is new.
+- `GatewayClassParameters` gains `spec.routeVCL`.
+- `VarnishCachePolicy` gains `spec.cacheRuleOverrides`.
+
+The operator runs without the new CRDs, but per-route VCL and the new fields are
+not available until they are applied.
+
 ### Added
 
+- **HTTPRoute `timeouts.backendRequest` and `timeouts.request`.** A rule's
+  timeout is carried through routing.json to ghost, which bridges it onto the
+  fetch (`connect_timeout`, `first_byte_timeout`, `between_bytes_timeout`);
+  exceeding it returns 504 instead of Varnish's 503. `request` is applied as an
+  alias for `backendRequest` — when both are set the tighter value wins. `0s`
+  ("disable") falls back to varnishd's global defaults rather than running
+  unbounded. Both conformance features are now declared.
 - **Per-HTTPRoute VCL (preview).** A `VarnishVCLPolicy` attaches a VCL document to one HTTPRoute. The VCL runs only for requests that route matches, composed as gateway preamble, route VCL, gateway user VCL, postamble, so route subroutines run before the gateway VCL's. It is off by default and is enabled per GatewayClass with `spec.routeVCL.enabled`.
 - **Slot-based delivery.** Each Gateway has a fixed pool of VCL slots (`routeVCL.slotPoolSize`, default 64, max 256). Accepted policies keep their slot across document edits, and a document that fails to compile leaves the previous version serving.
 - **Status reporting.** `Accepted` and `Programmed` conditions with specific reasons, `status.slots`, and per-pod compiler output in `status.podResults`, shown by `kubectl get vvp`.
@@ -68,6 +91,28 @@ Per-route VCL is a preview and is off by default.
   last good routing until it is replaced.
 
 ### Fixed
+
+- **`deploy/01-operator.yaml` now sets `GATEWAY_IMAGE`.** The manifest left it
+  unset, so the operator fell back to its built-in
+  `ghcr.io/varnish/gateway-chaperone:latest`. On a `:latest` tag the node pulls
+  from ghcr.io, so `make deploy`, `make kind-deploy` and
+  `make test-conformance-kind` ran the published data plane instead of a locally
+  built one, and no ghost or VCL change could be verified against them.
+  `make deploy VERSION=vX` now pins the operator and the chaperone to the same
+  version.
+
+- **An edited VarnishCachePolicy is no longer used before it is validated
+  (#109).** The operator trusted an `Accepted` condition from before the edit, so
+  an invalid spec could reach `routing.json`.
+
+- **Piped requests no longer carry internal `X-Ghost-*` headers to the origin.**
+
+- **`forcedTTL` no longer strips `Set-Cookie`, `Cache-Control` and `Expires`
+  from responses that are passed.** They are only removed when the response is
+  cached.
+
+- **Old VCL versions are discarded again.** Chaperone misread the `vcl.list`
+  output of Varnish 9, so every VCL reload left another VCL loaded in varnishd.
 
 - **Internal cache headers no longer reach the origin.** The `X-Ghost-*-TTL`,
   `X-Ghost-Grace` and `X-Ghost-Keep` headers were sent along with every
@@ -131,6 +176,11 @@ Per-route VCL is a preview and is off by default.
   fix, a non-ASCII value that passed API validation could still fail the
   ghost reload.
 
+### Security
+
+- **Vulnerable dependencies updated.** `golang.org/x/crypto`,
+  `google.golang.org/grpc`, `go-git`, `go-billy` and `spdystream`.
+
 ## [v0.24.0 - 2026-10-17]
 
 ### Changed
@@ -153,13 +203,6 @@ Per-route VCL is a preview and is off by default.
 
 ### Added
 
-- **HTTPRoute `timeouts.backendRequest` and `timeouts.request`.** A rule's
-  timeout is carried through routing.json to ghost, which bridges it onto the
-  fetch (`connect_timeout`, `first_byte_timeout`, `between_bytes_timeout`);
-  exceeding it returns 504 instead of Varnish's 503. `request` is applied as an
-  alias for `backendRequest` — when both are set the tighter value wins. `0s`
-  ("disable") falls back to varnishd's global defaults rather than running
-  unbounded. Both conformance features are now declared.
 - **`GatewayPort8080` conformance support (#30).** The multi-listener
   architecture already mapped listener ports straight through to Service and
   container ports, so the feature is now declared in the conformance suite.
@@ -167,14 +210,6 @@ Per-route VCL is a preview and is off by default.
 
 ### Fixed
 
-- **`deploy/01-operator.yaml` now sets `GATEWAY_IMAGE`.** The manifest left it
-  unset, so the operator fell back to its built-in
-  `ghcr.io/varnish/gateway-chaperone:latest`. On a `:latest` tag the node pulls
-  from ghcr.io, so `make deploy`, `make kind-deploy` and
-  `make test-conformance-kind` ran the published data plane instead of a locally
-  built one, and no ghost or VCL change could be verified against them.
-  `make deploy VERSION=vX` now pins the operator and the chaperone to the same
-  version.
 - **Redirect port now derives from the Gateway listener, not the `Host`
   header.** A `RequestRedirect` filter with no `scheme` and no `port` was
   building the `Location` port from the client's `Host` header, so a request
