@@ -1,7 +1,7 @@
 // Package varnishtest runs a real varnishd manager process for Go tests.
 //
 // Start skips the calling test when varnishd or varnishadm are not on PATH,
-// when varnishd is older than 7.0, or when the ghost VMOD has not been built
+// when varnishd is older than 7.0 and not Varnish Enterprise, or when the ghost VMOD has not been built
 // (`cargo build --release` in ghost/). CI's Go job has neither, so tests
 // built on this package skip there and run on a developer machine.
 //
@@ -58,11 +58,11 @@ func Start(t *testing.T, extraArgs ...string) *Varnishd {
 	if _, err := exec.LookPath("varnishadm"); err != nil {
 		t.Skip("varnishadm not on PATH; skipping test that needs a real varnishd")
 	}
-	major, err := varnishdMajorVersion(varnishdBin)
+	major, enterprise, err := varnishdVersion(varnishdBin)
 	if err != nil {
 		t.Skipf("cannot determine varnishd version: %v", err)
 	}
-	if major < minMajorVersion {
+	if major < minMajorVersion && !enterprise {
 		t.Skipf("varnishd major version %d < %d; skipping", major, minMajorVersion)
 	}
 	workDir := t.TempDir()
@@ -189,19 +189,21 @@ func repoRoot() (string, error) {
 	}
 }
 
-var versionRe = regexp.MustCompile(`varnish-(?:plus-)?(\d+)\.(\d+)`)
+var versionRe = regexp.MustCompile(`varnish-(plus-)?(\d+)\.(\d+)`)
 
-// varnishdMajorVersion parses `varnishd -V` (printed on stderr).
-func varnishdMajorVersion(bin string) (int, error) {
+// varnishdVersion parses `varnishd -V` (printed on stderr) into the major
+// version and whether it is Varnish Enterprise.
+func varnishdVersion(bin string) (major int, enterprise bool, err error) {
 	out, err := exec.Command(bin, "-V").CombinedOutput()
 	if err != nil {
-		return 0, fmt.Errorf("exec(%s -V): %w", bin, err)
+		return 0, false, fmt.Errorf("exec(%s -V): %w", bin, err)
 	}
 	m := versionRe.FindSubmatch(out)
 	if m == nil {
-		return 0, fmt.Errorf("unrecognised `varnishd -V` output: %q", strings.TrimSpace(string(out)))
+		return 0, false, fmt.Errorf("unrecognised `varnishd -V` output: %q", strings.TrimSpace(string(out)))
 	}
-	return strconv.Atoi(string(m[1]))
+	major, err = strconv.Atoi(string(m[2]))
+	return major, len(m[1]) > 0, err
 }
 
 func (v *Varnishd) waitForPing() error {

@@ -34,6 +34,14 @@ Deliver hook for response header modification.
 Call this in `vcl_deliver` to apply ResponseHeaderModifier filters.
 Reads filter context from response headers (copied from bereq in vcl_backend_response).
 
+### Function `STRING ghost.ban(STRING host, STRING url_pattern)`
+
+Ban cached objects by host and URL regex.
+
+Matches the `x-cache-host` and `x-cache-url` headers that the gateway
+preamble stores on every object. Returns an empty string on success and
+the error message on failure, such as an invalid regex.
+
 ## Object `ghost_backend`
 
 Ghost backend object for request routing.

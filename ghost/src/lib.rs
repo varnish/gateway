@@ -69,6 +69,7 @@ fn local_socket<'a>(ctx: &'a Ctx<'a>) -> Option<&'a str> {
 }
 
 mod backend_pool;
+mod ban;
 mod cache_policy;
 mod config;
 mod director;
@@ -188,6 +189,15 @@ mod ghost {
                 }
             }
         }
+    }
+
+    /// Ban cached objects by host and URL regex.
+    ///
+    /// Matches the `x-cache-host` and `x-cache-url` headers that the gateway
+    /// preamble stores on every object. Returns an empty string on success and
+    /// the error message on failure, such as an invalid regex.
+    pub fn ban(host: &str, url_pattern: &str) -> String {
+        crate::ban::ban(host, url_pattern).err().unwrap_or_default()
     }
 
     /// Ghost backend object for request routing.
@@ -492,7 +502,7 @@ mod ghost {
 mod test_stubs {
     //! Stub libvarnishd symbols for `cargo test --lib`.
     //!
-    //! `VRT_DelDirector`, `VRT_delete_backend`, and `VRT_Assign_Backend`
+    //! `VRT_DelDirector`, `VRT_delete_backend`, `VRT_Assign_Backend` and `BAN_*`
     //! live in libvarnishd (linked into the `varnishd` executable), not in
     //! libvarnishapi (what we link against at compile time). The production
     //! cdylib leaves them undefined and the host varnishd resolves them at
@@ -508,14 +518,42 @@ mod test_stubs {
     //! real libvarnishd symbols at dlopen, turned every backend release
     //! into a no-op, and crashed `vcl_KillBackends()` on the first
     //! VCL discard.
-    use std::ffi::c_void;
+    use std::ffi::{c_char, c_void};
 
     #[no_mangle]
     pub unsafe extern "C" fn VRT_DelDirector(_bp: *mut *const c_void) {}
+
+    /// Varnish Enterprise's counterpart of `VRT_DelDirector`.
+    #[cfg(varnish_enterprise)]
+    #[no_mangle]
+    pub unsafe extern "C" fn VCL_DelDirector(_dir: *mut c_void) {}
 
     #[no_mangle]
     pub unsafe extern "C" fn VRT_delete_backend(_ctx: *const c_void, _bp: *mut *const c_void) {}
 
     #[no_mangle]
     pub unsafe extern "C" fn VRT_Assign_Backend(_dst: *mut *const c_void, _src: *const c_void) {}
+
+    #[no_mangle]
+    pub unsafe extern "C" fn BAN_Build() -> *mut c_void {
+        std::ptr::null_mut()
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn BAN_AddTest(
+        _ban: *mut c_void,
+        _field: *const c_char,
+        _oper: *const c_char,
+        _value: *const c_char,
+    ) -> *const c_char {
+        std::ptr::null()
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn BAN_Commit(_ban: *mut c_void) -> *const c_char {
+        std::ptr::null()
+    }
+
+    #[no_mangle]
+    pub unsafe extern "C" fn BAN_Abandon(_ban: *mut c_void) {}
 }

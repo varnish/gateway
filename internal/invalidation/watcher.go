@@ -29,21 +29,18 @@ import (
 )
 
 // hostnameRE matches an RFC 1123 hostname (DNS name). It deliberately excludes
-// whitespace, quotes and the '&' character so that a hostname can never break
-// out of the Varnish ban expression it is concatenated into (see M-21 and the
-// BAN handler in internal/vcl/preamble.vcl).
+// whitespace, quotes and the '&' character: the hostname becomes the Host header
+// of the PURGE or BAN request.
 var hostnameRE = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$`)
 
 // validateInvalidationSpec validates the untrusted hostname and paths from a
 // VarnishCacheInvalidation CR before any request is sent to Varnish.
 //
 // The hostname is set verbatim as the Host header and, via the ban-lurker
-// headers, concatenated into a Varnish ban expression. The paths become the
-// request URL, which for BAN is used as a regex inside the same expression.
-// Since std.ban() takes a single string with no escaping mechanism, strict
-// input validation here is the primary defense against ban-expression
-// injection: a hostname or path containing whitespace, quotes or '&' could
-// otherwise inject additional ban conditions and flush unrelated objects.
+// headers, compared in a Varnish ban. The paths become the request URL, which
+// for BAN is used as a regex in the same ban. ghost.ban() passes both to
+// varnishd as separate operands, so they cannot add ban conditions; the strict
+// validation here keeps malformed values out of the request line and headers.
 func validateInvalidationSpec(hostname string, paths []string) error {
 	if hostname == "" {
 		return fmt.Errorf("spec.hostname is required")

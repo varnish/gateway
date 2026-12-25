@@ -267,7 +267,7 @@ Supports multiple paths per resource for batch invalidation.
 1. User creates a VarnishCacheInvalidation CR with type (Purge/Ban), hostname, paths, and gatewayRef
 2. Each chaperone pod watches VarnishCacheInvalidation resources via dynamic client
 3. Chaperone sends HTTP requests to local Varnish for each path: PURGE or BAN method
-4. VCL preamble handles the method: `return(purge)` for PURGE, `std.ban()` for BAN
+4. VCL preamble handles the method: `return(purge)` for PURGE, `ghost.ban()` for BAN
 5. Chaperone writes per-pod result (with per-path detail) to `status.podResults`
 6. Phase transitions: Pending → InProgress → Complete (all pods succeed) or Failed
 7. Operator GC deletes completed CRs after TTL (default 1h)
