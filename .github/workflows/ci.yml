@@ -154,7 +154,10 @@ jobs:
           backend default none;
           sub vcl_init { new router = ghost.ghost_backend("/tmp/ghost.json"); }
           EOF
-          docker run --rm -v /tmp/smoke.vcl:/tmp/smoke.vcl:ro \
+          # varnishd has file capabilities; IPC_LOCK is not in Docker's default
+          # set, and without it the kernel refuses to run the binary. The
+          # operator adds it to gateway pods as well.
+          docker run --rm --cap-add IPC_LOCK -v /tmp/smoke.vcl:/tmp/smoke.vcl:ro \
             --entrypoint varnishd ghcr.io/varnish/gateway-chaperone:ci \
             -C -f /tmp/smoke.vcl > /dev/null
 
