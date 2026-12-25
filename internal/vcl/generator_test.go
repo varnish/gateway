@@ -154,7 +154,7 @@ func TestMergePostambleBackendError(t *testing.T) {
 	}
 
 	// The flip is scoped to routes that actually carry a timeout.
-	if !strings.Contains(merged, "if (bereq.http.X-Ghost-Timeout) {") {
+	if !strings.Contains(merged, "if (bereq.http.X-Ghost-Timeout && beresp.status == 503) {") {
 		t.Error("expected the 504 flip to be guarded on X-Ghost-Timeout")
 	}
 }
