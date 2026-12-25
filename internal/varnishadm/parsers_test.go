@@ -57,6 +57,26 @@ api      active  api.example.com  cert-002        Nov 30 12:00:00 2024 GMT  fals
 			wantErr: false,
 		},
 		{
+			name:    "Varnish Cache output, one row per frontend",
+			payload: "default\tns-cert\tactive\texample.com\nhttps-443\tns-cert\tactive\texample.com\n\n",
+			expected: &TLSCertListResult{
+				Entries: []TLSCertEntry{
+					{Frontend: "default", State: "active", Hostname: "example.com", CertificateID: "ns-cert"},
+					{Frontend: "https-443", State: "active", Hostname: "example.com", CertificateID: "ns-cert"},
+				},
+			},
+		},
+		{
+			name:    "Varnish Cache output, subject with spaces and empty subject",
+			payload: "default\ta\tactive\tExample CA 1\ndefault\tb\tactive\t\n",
+			expected: &TLSCertListResult{
+				Entries: []TLSCertEntry{
+					{Frontend: "default", State: "active", Hostname: "Example CA 1", CertificateID: "a"},
+					{Frontend: "default", State: "active", CertificateID: "b"},
+				},
+			},
+		},
+		{
 			name:    "Empty payload",
 			payload: "",
 			expected: &TLSCertListResult{
@@ -68,10 +88,10 @@ api      active  api.example.com  cert-002        Nov 30 12:00:00 2024 GMT  fals
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, err := parseTLSCertList(tt.payload)
+			result, err := ParseTLSCertList(tt.payload)
 
 			if (err != nil) != tt.wantErr {
-				t.Errorf("parseTLSCertList() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("ParseTLSCertList() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 
@@ -80,7 +100,7 @@ api      active  api.example.com  cert-002        Nov 30 12:00:00 2024 GMT  fals
 			}
 
 			if len(result.Entries) != len(tt.expected.Entries) {
-				t.Errorf("parseTLSCertList() got %d entries, want %d", len(result.Entries), len(tt.expected.Entries))
+				t.Errorf("ParseTLSCertList() got %d entries, want %d", len(result.Entries), len(tt.expected.Entries))
 				return
 			}
 
@@ -113,6 +133,12 @@ func TestParseTLSCertLine_TooFewParts(t *testing.T) {
 	_, err := parseTLSCertLine("main active example.com")
 	if err == nil {
 		t.Error("expected error for TLS cert line with insufficient parts")
+	}
+}
+
+func TestParseTLSCertLine_TooFewTabFields(t *testing.T) {
+	if _, err := parseTLSCertLine("default\tcert-001"); err == nil {
+		t.Error("expected error for TLS cert line with insufficient fields")
 	}
 }
 
@@ -157,7 +183,7 @@ func TestParseTLSCertLine_InvalidDate(t *testing.T) {
 
 func TestParseTLSCertList_MalformedLine(t *testing.T) {
 	payload := "Frontend State   Hostname         Certificate ID  Expiration date           OCSP stapling\ntoo short"
-	_, err := parseTLSCertList(payload)
+	_, err := ParseTLSCertList(payload)
 	if err == nil {
 		t.Error("expected error for malformed TLS cert line")
 	}
@@ -165,7 +191,7 @@ func TestParseTLSCertList_MalformedLine(t *testing.T) {
 
 func TestParseTLSCertList_OnlyHeader(t *testing.T) {
 	payload := "Frontend State   Hostname         Certificate ID  Expiration date           OCSP stapling"
-	result, err := parseTLSCertList(payload)
+	result, err := ParseTLSCertList(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +202,7 @@ func TestParseTLSCertList_OnlyHeader(t *testing.T) {
 
 func TestParseTLSCertList_BlankLines(t *testing.T) {
 	payload := "\nmain     active  example.com      cert-001        Dec 31 23:59:59 2024 GMT  true\n\n"
-	result, err := parseTLSCertList(payload)
+	result, err := ParseTLSCertList(payload)
 	if err != nil {
 		t.Fatal(err)
 	}

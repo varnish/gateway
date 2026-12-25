@@ -92,6 +92,13 @@ not available until they are applied.
 
 ### Fixed
 
+- **Renewing a TLS certificate no longer takes the gateway pod down.** Chaperone
+  could not parse Varnish Cache's certificate list, and treats a failed
+  certificate reload as fatal, so every change to a listener's TLS Secret stopped
+  Varnish. The pod did not restart by itself, because chaperone hung on exit
+  (also fixed in this release). New, renewed and removed certificates are now
+  loaded without a restart.
+
 - **`deploy/01-operator.yaml` now sets `GATEWAY_IMAGE`.** The manifest left it
   unset, so the operator fell back to its built-in
   `ghcr.io/varnish/gateway-chaperone:latest`. On a `:latest` tag the node pulls

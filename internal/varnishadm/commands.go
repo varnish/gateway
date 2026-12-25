@@ -210,7 +210,7 @@ func (v *Server) TLSCertListStructured() (*TLSCertListResult, error) {
 		return nil, fmt.Errorf("tls.cert.list command failed with status %d: %s", resp.statusCode, resp.payload)
 	}
 
-	return parseTLSCertList(resp.payload)
+	return ParseTLSCertList(resp.payload)
 }
 
 // TLSCertLoad loads a TLS certificate and key file in the mock: either combined or using a separate private key file

@@ -211,8 +211,14 @@ func (r *Reloader) reloadAllCerts() error {
 		return fmt.Errorf("varnishadm.TLSCertListStructured: %w", err)
 	}
 
-	// Discard each currently loaded cert (starts a transaction)
+	// Discard each currently loaded cert (starts a transaction). The list has
+	// a row per frontend, so the same ID shows up more than once.
+	discarded := make(map[string]bool)
 	for _, entry := range result.Entries {
+		if discarded[entry.CertificateID] {
+			continue
+		}
+		discarded[entry.CertificateID] = true
 		resp, err := r.varnishadm.TLSCertDiscard(entry.CertificateID)
 		if err != nil {
 			return fmt.Errorf("varnishadm.TLSCertDiscard(%s): %w", entry.CertificateID, err)
