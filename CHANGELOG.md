@@ -131,6 +131,16 @@ Per-route VCL is a preview and is off by default.
   fix, a non-ASCII value that passed API validation could still fail the
   ghost reload.
 
+- **Chaperone exits when one of its components fails.** varnishd was left
+  running after a fatal error, and chaperone waited for it instead of exiting,
+  so the pod hung until a probe killed it. varnishd is now stopped too, and the
+  container restarts at once.
+
+- **A TLS Secret that changes while a pod starts no longer breaks the pod.** The
+  change triggered a certificate reload before the Varnish child was running,
+  which failed and was fatal. Such a change is now picked up by the initial
+  certificate load.
+
 ## [v0.24.0 - 2026-10-17]
 
 ### Changed

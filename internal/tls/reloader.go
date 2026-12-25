@@ -25,7 +25,8 @@ type Reloader struct {
 	fatalErrCh    chan error
 	fatalErrOnce  sync.Once
 	debounceDelay time.Duration
-	reloadMu      sync.Mutex // protects reloadAllCerts from concurrent execution
+	reloadMu      sync.Mutex // serialises LoadAll and reloadAllCerts
+	loaded        bool       // LoadAll has succeeded; protected by reloadMu
 
 	// Dashboard integration (optional)
 	dashBus *dashboard.EventBus
@@ -145,8 +146,21 @@ func (r *Reloader) commitCerts() error {
 }
 
 // LoadAll reads all .pem files from the cert directory and loads them into Varnish.
-// Should be called once during startup before the Varnish child starts.
+// Should be called once during startup, after the Varnish child has started.
+// File changes seen by Run before that are skipped, since LoadAll reads the
+// directory itself.
 func (r *Reloader) LoadAll() error {
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+
+	if err := r.loadAll(); err != nil {
+		return err
+	}
+	r.loaded = true
+	return nil
+}
+
+func (r *Reloader) loadAll() error {
 	entries, err := os.ReadDir(r.certDir)
 	if err != nil {
 		return fmt.Errorf("os.ReadDir(%s): %w", r.certDir, err)
@@ -168,6 +182,14 @@ func (r *Reloader) LoadAll() error {
 
 	r.logger.Info("TLS certificates loaded and committed", "count", loaded)
 	return nil
+}
+
+// initialLoadDone reports whether LoadAll has succeeded. It waits for a LoadAll
+// in progress, which may have read the directory before the latest change.
+func (r *Reloader) initialLoadDone() bool {
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	return r.loaded
 }
 
 // reloadAllCerts performs a full TLS certificate reload cycle:
@@ -281,6 +303,12 @@ func (r *Reloader) Run(ctx context.Context) error {
 				debounceTimer.Stop()
 			}
 			debounceTimer = time.AfterFunc(r.debounceDelay, func() {
+				// tls.cert.* commands fail until the Varnish child runs, and a
+				// failed reload is fatal. LoadAll picks this change up.
+				if !r.initialLoadDone() {
+					r.logger.Info("TLS certificates changed before the initial load, skipping reload")
+					return
+				}
 				r.logger.Info("reloading TLS certificates")
 				if err := r.reloadAllCerts(); err != nil {
 					r.logger.Error("TLS cert reload failed", "error", err)

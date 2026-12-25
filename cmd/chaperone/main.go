@@ -412,9 +412,9 @@ func run() error {
 	// Start Varnish (manager process only, no VCL loaded yet)
 	// We need readyCh before starting ghost watcher so it can wait for Varnish
 	slog.Debug("starting Varnish", "args", varnishArgs)
-	readyCh, err := varnishMgr.Start(ctx, "", varnishArgs)
+	g, gctx, readyCh, err := startVarnish(ctx, varnishMgr, varnishArgs)
 	if err != nil {
-		return fmt.Errorf("varnishMgr.Start: %w", err)
+		return err
 	}
 
 	// Set up Prometheus metrics
@@ -467,18 +467,7 @@ func run() error {
 		IdleTimeout:       120 * time.Second,
 	}
 
-	// Start all components concurrently using errgroup.
-	// If any goroutine returns a non-nil error, gctx is cancelled,
-	// signalling all other goroutines to shut down.
-	g, gctx := errgroup.WithContext(ctx)
-
-	// Wait for Varnish process to exit
-	g.Go(func() error {
-		if err := varnishMgr.Wait(); err != nil && !errors.Is(err, context.Canceled) {
-			return fmt.Errorf("varnishMgr.Wait: %w", err)
-		}
-		return nil
-	})
+	// Start the remaining components in the errgroup varnishd runs in.
 
 	// Start varnishadm server
 	g.Go(func() error {
@@ -681,6 +670,29 @@ func run() error {
 	}
 	slog.Info("shutting down")
 	return nil
+}
+
+// startVarnish starts varnishd and returns the errgroup that all other
+// components must run in, with its context.
+//
+// If any goroutine in the group returns a non-nil error, the context is
+// cancelled, signalling all other goroutines to shut down. varnishd has to be
+// started with that context too: the group waits for it to exit, so with the
+// parent context a failed component would leave chaperone hanging, with varnishd
+// running and nothing managing it.
+func startVarnish(ctx context.Context, mgr *vrun.Manager, args []string) (*errgroup.Group, context.Context, <-chan struct{}, error) {
+	g, gctx := errgroup.WithContext(ctx)
+	readyCh, err := mgr.Start(gctx, "", args)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("varnishMgr.Start: %w", err)
+	}
+	g.Go(func() error {
+		if err := mgr.Wait(); err != nil && !errors.Is(err, context.Canceled) {
+			return fmt.Errorf("varnishMgr.Wait: %w", err)
+		}
+		return nil
+	})
+	return g, gctx, readyCh, nil
 }
 
 func makeHealthHandler(state *dashboard.StateTracker) http.HandlerFunc {

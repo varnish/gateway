@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -264,6 +265,7 @@ func TestRun_FileChangeTriggersReload(t *testing.T) {
 
 	r := New(mock, dir, slog.Default())
 	r.debounceDelay = 50 * time.Millisecond
+	r.loaded = true // as after LoadAll
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -318,6 +320,45 @@ func TestRun_FileChangeTriggersReload(t *testing.T) {
 	cancel()
 }
 
+// TestRun_ChangeBeforeInitialLoad checks that a Secret update that arrives while
+// the Varnish child is not running yet is neither fatal nor lost.
+func TestRun_ChangeBeforeInitialLoad(t *testing.T) {
+	dir := t.TempDir()
+	pemPath := filepath.Join(dir, "test.pem")
+	if err := os.WriteFile(pemPath, []byte("initial"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	mock := varnishadm.NewMock(0, "", slog.Default())
+	r := New(mock, dir, slog.Default())
+	r.debounceDelay = 50 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = r.Run(ctx) }()
+	time.Sleep(100 * time.Millisecond) // give the watcher time to start
+
+	if err := os.WriteFile(pemPath, []byte("updated"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond) // debounce + processing
+	if history := mock.GetCallHistory(); len(history) != 0 {
+		t.Errorf("Run() sent commands before LoadAll(): %v", history)
+	}
+
+	if err := r.LoadAll(); err != nil {
+		t.Fatalf("LoadAll() unexpected error: %v", err)
+	}
+	mock.ClearCallHistory()
+	if err := os.WriteFile(pemPath, []byte("updated again"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if history := mock.GetCallHistory(); !slices.Contains(history, "tls.cert.commit") {
+		t.Errorf("Run() did not reload after LoadAll(); history: %v", history)
+	}
+}
+
 func TestRun_NewCertDiscovered(t *testing.T) {
 	dir := t.TempDir()
 	// Write initial PEM file
@@ -334,6 +375,7 @@ func TestRun_NewCertDiscovered(t *testing.T) {
 
 	r := New(mock, dir, slog.Default())
 	r.debounceDelay = 50 * time.Millisecond
+	r.loaded = true // as after LoadAll
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -410,6 +452,7 @@ func TestRun_CertRemovedTriggersReload(t *testing.T) {
 
 	r := New(mock, dir, slog.Default())
 	r.debounceDelay = 50 * time.Millisecond
+	r.loaded = true // as after LoadAll
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -561,6 +604,7 @@ func TestRun_K8sSecretRotationTriggersReload(t *testing.T) {
 
 	r := New(mock, dir, slog.Default())
 	r.debounceDelay = 50 * time.Millisecond
+	r.loaded = true // as after LoadAll
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -623,6 +667,7 @@ func TestRun_NonPEMFileIgnored(t *testing.T) {
 	mock := varnishadm.NewMock(0, "", slog.Default())
 	r := New(mock, dir, slog.Default())
 	r.debounceDelay = 50 * time.Millisecond
+	r.loaded = true // as after LoadAll
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
