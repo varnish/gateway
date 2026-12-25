@@ -5,7 +5,7 @@ All notable changes to Varnish Gateway are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v0.25.0 - 2026-12-25]
 
 This release has two headline features: **per-route VCL** and **packaged
 VMODs**. A `VarnishVCLPolicy` attaches VCL to a single HTTPRoute, and the
@@ -19,7 +19,7 @@ Per-route VCL is a preview and is off by default.
 Helm does not upgrade CRDs. Apply them before upgrading the release:
 
 ```bash
-helm pull oci://ghcr.io/varnish/charts/varnish-gateway --version vX.Y.Z --untar
+helm pull oci://ghcr.io/varnish/charts/varnish-gateway --version 0.25.0 --untar
 kubectl apply -f varnish-gateway/crds/
 ```
 
