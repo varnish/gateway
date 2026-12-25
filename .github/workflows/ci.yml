@@ -123,6 +123,9 @@ jobs:
           cache: true
 
       - name: Run varnishd-backed Go tests
+        # The default shell in a container is sh without pipefail, and tee
+        # would then hide a failed test.
+        shell: bash
         run: |
           go test -count=1 -v -run 'TestGeneratedVCLCompiles|TestRouteVCLRunsBeforeReturningGatewayVCL|TestReloaderAgainstVarnishd|TestCachePolicy|TestRouteTimeout' ./internal/vcl/ 2>&1 | tee varnishd-go-tests.log
           # Fail if any of them skipped: the point of this job is that they run.
