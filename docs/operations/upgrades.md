@@ -27,7 +27,7 @@ The generated VCL, `routing.json` and the ghost VMOD in the gateway image have t
 Helm does not touch CRDs on `helm upgrade` — this is a deliberate [Helm design choice](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/) to avoid destroying custom resource data. If the release notes indicate CRD changes, apply them manually first:
 
 ```bash
-helm pull oci://ghcr.io/varnish/charts/varnish-gateway --version vX.Y.Z --untar
+helm pull oci://ghcr.io/varnish/charts/varnish-gateway --version X.Y.Z --untar
 kubectl apply -f varnish-gateway/crds/
 ```
 
@@ -37,11 +37,11 @@ Then upgrade the release:
 
 ```bash
 helm upgrade varnish-gateway oci://ghcr.io/varnish/charts/varnish-gateway \
-  --version vX.Y.Z \
+  --version X.Y.Z \
   --namespace varnish-gateway-system
 ```
 
-Always pin `--version` in production. Omitting it pulls `latest`, which makes the upgrade non-reproducible and surprises rollbacks.
+The chart version has no `v` prefix, unlike the git tag and the image tags. Always pin `--version` in production. Omitting it pulls `latest`, which makes the upgrade non-reproducible and surprises rollbacks.
 
 ## Upgrade with kubectl manifests
 

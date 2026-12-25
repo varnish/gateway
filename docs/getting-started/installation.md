@@ -27,7 +27,7 @@ helm install varnish-gateway oci://ghcr.io/varnish/charts/varnish-gateway \
 
 This installs:
 
-- Varnish-specific CRDs: GatewayClassParameters, VarnishCacheInvalidation, and VarnishCachePolicy
+- Varnish-specific CRDs: GatewayClassParameters, VarnishCacheInvalidation, VarnishCachePolicy, and VarnishVCLPolicy
 - The operator deployment and RBAC
 - A default GatewayClass named `varnish`
 
@@ -35,7 +35,7 @@ This installs:
 
 ```bash
 helm install varnish-gateway oci://ghcr.io/varnish/charts/varnish-gateway \
-  --version v0.19.2 \
+  --version 0.19.2 \
   --namespace varnish-gateway-system \
   --create-namespace
 ```
@@ -53,11 +53,11 @@ See the [chart README](https://github.com/varnish/gateway/blob/main/charts/varni
 
 ### Upgrade
 
-Helm installs CRDs from a chart's `crds/` directory on first install but [does not touch them on upgrade or uninstall](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/), this is a deliberate Helm design choice to avoid accidentally destroying data held in custom resources. If the Varnish-specific CRDs (`GatewayClassParameters`, `VarnishCacheInvalidation`, `VarnishCachePolicy`) have changed between your installed version and the target version, apply them manually before upgrading:
+Helm installs CRDs from a chart's `crds/` directory on first install but [does not touch them on upgrade or uninstall](https://helm.sh/docs/chart_best_practices/custom_resource_definitions/), this is a deliberate Helm design choice to avoid accidentally destroying data held in custom resources. If the Varnish-specific CRDs (`GatewayClassParameters`, `VarnishCacheInvalidation`, `VarnishCachePolicy`, `VarnishVCLPolicy`) have changed between your installed version and the target version, apply them manually before upgrading:
 
 ```bash
 # Pull the chart to get the CRDs for the new version
-helm pull oci://ghcr.io/varnish/charts/varnish-gateway --version vX.Y.Z --untar
+helm pull oci://ghcr.io/varnish/charts/varnish-gateway --version X.Y.Z --untar
 kubectl apply -f varnish-gateway/crds/
 ```
 
@@ -67,7 +67,7 @@ Then upgrade the release:
 
 ```bash
 helm upgrade varnish-gateway oci://ghcr.io/varnish/charts/varnish-gateway \
-  --version vX.Y.Z \
+  --version X.Y.Z \
   --namespace varnish-gateway-system
 ```
 
