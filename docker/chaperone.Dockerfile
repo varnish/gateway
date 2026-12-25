@@ -96,6 +96,13 @@ RUN export DEBIAN_FRONTEND=noninteractive \
     && { id -u varnish >/dev/null 2>&1 \
          || adduser --uid 1000 --quiet --system --no-create-home --home /nonexistent --group varnish; }
 
+# The operator mounts the CA bundle for BackendTLSPolicy at this path and sets
+# SSL_CERT_FILE. OpenSSL ignores that variable in varnishd, because setcap above
+# makes it run in secure-execution mode. Point OpenSSL's default CA file at the
+# mount instead. Without the mount the link dangles, which OpenSSL accepts. The
+# system CAs are still found through /usr/lib/ssl/certs.
+RUN ln -sfn /etc/varnish/backend-ca/ca-bundle.crt /usr/lib/ssl/cert.pem
+
 USER varnish
 
 # Copy chaperone binary
