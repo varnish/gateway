@@ -136,6 +136,37 @@ jobs:
             exit 1
           fi
 
+  # The release workflow is otherwise the first to build this image, and a
+  # package that is missing or an ABI mismatch would only show up there.
+  chaperone-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the chaperone image
+        run: make docker-chaperone VERSION=ci
+
+      - name: Compile a VCL that imports ghost and packaged VMODs
+        run: |
+          cat > /tmp/smoke.vcl <<'EOF'
+          vcl 4.1;
+          import ghost;
+          import std;
+          import vsthrottle;
+          import xkey;
+          backend default none;
+          sub vcl_init { new router = ghost.ghost_backend("/tmp/ghost.json"); }
+          EOF
+          # varnishd has file capabilities; IPC_LOCK is not in Docker's default
+          # set, and without it the kernel refuses to run the binary. The
+          # operator adds it to gateway pods as well.
+          docker run --rm --cap-add IPC_LOCK -v /tmp/smoke.vcl:/tmp/smoke.vcl:ro \
+            --entrypoint varnishd ghcr.io/varnish/gateway-chaperone:ci \
+            -C -f /tmp/smoke.vcl > /dev/null
+
   helm-test:
     runs-on: ubuntu-latest
     steps:

@@ -93,7 +93,8 @@ RUN export DEBIAN_FRONTEND=noninteractive \
     && setcap cap_ipc_lock,cap_net_bind_service+ep /usr/sbin/varnishd \
     && apt-get remove -y libcap2-bin curl gpg dirmngr && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/* ~/.gnupg /usr/lib/varnish/vmods/libvmod_*.la \
-    && adduser --uid 1000 --quiet --system --no-create-home --home /nonexistent --group varnish || true
+    && { id -u varnish >/dev/null 2>&1 \
+         || adduser --uid 1000 --quiet --system --no-create-home --home /nonexistent --group varnish; }
 
 USER varnish
 
