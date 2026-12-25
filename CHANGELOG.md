@@ -170,6 +170,16 @@ not available until they are applied.
   latest routing config, so a corrected ConfigMap is picked up instead of the
   stale one.
 
+- **Chaperone exits when one of its components fails.** varnishd was left
+  running after a fatal error, and chaperone waited for it instead of exiting,
+  so the pod hung until a probe killed it. varnishd is now stopped too, and the
+  container restarts at once.
+
+- **A TLS Secret that changes while a pod starts no longer breaks the pod.** The
+  change triggered a certificate reload before the Varnish child was running,
+  which failed and was fatal. Such a change is now picked up by the initial
+  certificate load.
+
 - **Ghost length limits now count characters, not bytes (#105).** The path
   regex (1024), header value (4096) and query parameter value (1024) limits
   now count characters, like the Gateway API CRD `maxLength`. Before this

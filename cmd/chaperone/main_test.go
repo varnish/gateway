@@ -1,12 +1,47 @@
 package main
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/varnish/gateway/internal/dashboard"
+	"github.com/varnish/gateway/internal/vrun"
 )
+
+// TestStartVarnish_ComponentErrorStopsVarnishd checks that chaperone exits when
+// a component fails while varnishd itself is healthy.
+func TestStartVarnish_ComponentErrorStopsVarnishd(t *testing.T) {
+	dir := t.TempDir()
+	varnishd := filepath.Join(dir, "varnishd")
+	if err := os.WriteFile(varnishd, []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatalf("os.WriteFile(%s): %v", varnishd, err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	g, _, _, err := startVarnish(t.Context(), vrun.New(dir, slog.Default(), ""), nil)
+	if err != nil {
+		t.Fatalf("startVarnish: %v", err)
+	}
+	failure := errors.New("component failed")
+	g.Go(func() error { return failure })
+
+	done := make(chan error, 1)
+	go func() { done <- g.Wait() }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, failure) {
+			t.Errorf("g.Wait() = %v, want %v", err, failure)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("varnishd was not stopped after a component failed")
+	}
+}
 
 // newTestState returns a StateTracker marked ready (not draining).
 func newTestState() *dashboard.StateTracker {
