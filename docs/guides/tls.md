@@ -92,8 +92,9 @@ trusted CAs.
 
 `BackendTLSPolicy` is accepted by the operator, and any `caCertificateRefs` that
 point to ConfigMaps (key `ca.crt`) are collected into a single bundle mounted at
-`/etc/varnish/backend-ca/ca-bundle.crt`. `SSL_CERT_FILE` is set to that path so
-OpenSSL uses it as the trust store. Adding or removing backend TLS configuration
+`/etc/varnish/backend-ca/ca-bundle.crt`. In the chaperone image, OpenSSL's default CA
+file links to that path, so varnishd trusts the bundle in addition to the system CAs.
+Adding or removing backend TLS configuration
 changes the pod's infrastructure hash and triggers a rolling restart — it is not
 hot-reloadable.
 
