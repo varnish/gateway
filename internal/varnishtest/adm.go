@@ -20,7 +20,7 @@ import (
 // command line tool, so code written against the chaperone's reverse-mode
 // server can drive this test instance. VCLInline writes the VCL to a file and
 // uses vcl.load (the CLI tool cannot send heredocs). Commands the tests have
-// no use for (TLS, Stop, panic handling) return an error.
+// no use for (tls.cert.reload, Stop, panic handling) return an error.
 //
 // Only tests use this package; nothing in production code may import it.
 type CLI struct {
@@ -153,28 +153,31 @@ func (c *CLI) ParamSet(name, value string) (varnishadm.VarnishResponse, error) {
 	return c.exec("param.set", name, value)
 }
 
-func (c *CLI) TLSCertList() (varnishadm.VarnishResponse, error) {
-	return varnishadm.VarnishResponse{}, errUnsupported("TLSCertList")
-}
+func (c *CLI) TLSCertList() (varnishadm.VarnishResponse, error) { return c.exec("tls.cert.list") }
 
 func (c *CLI) TLSCertListStructured() (*varnishadm.TLSCertListResult, error) {
-	return nil, errUnsupported("TLSCertListStructured")
+	resp, err := c.TLSCertList()
+	if err != nil {
+		return nil, err
+	}
+	return varnishadm.ParseTLSCertList(resp.Payload())
 }
 
-func (c *CLI) TLSCertLoad(string, string, string) (varnishadm.VarnishResponse, error) {
-	return varnishadm.VarnishResponse{}, errUnsupported("TLSCertLoad")
+func (c *CLI) TLSCertLoad(name, certFile, privateKeyFile string) (varnishadm.VarnishResponse, error) {
+	if privateKeyFile == "" {
+		return c.exec("tls.cert.load", name, certFile)
+	}
+	return c.exec("tls.cert.load", name, certFile, "-k", privateKeyFile)
 }
 
-func (c *CLI) TLSCertDiscard(string) (varnishadm.VarnishResponse, error) {
-	return varnishadm.VarnishResponse{}, errUnsupported("TLSCertDiscard")
+func (c *CLI) TLSCertDiscard(id string) (varnishadm.VarnishResponse, error) {
+	return c.exec("tls.cert.discard", id)
 }
 
-func (c *CLI) TLSCertCommit() (varnishadm.VarnishResponse, error) {
-	return varnishadm.VarnishResponse{}, errUnsupported("TLSCertCommit")
-}
+func (c *CLI) TLSCertCommit() (varnishadm.VarnishResponse, error) { return c.exec("tls.cert.commit") }
 
 func (c *CLI) TLSCertRollback() (varnishadm.VarnishResponse, error) {
-	return varnishadm.VarnishResponse{}, errUnsupported("TLSCertRollback")
+	return c.exec("tls.cert.rollback")
 }
 
 func (c *CLI) TLSCertReload() (varnishadm.VarnishResponse, error) {

@@ -121,13 +121,6 @@ available   auto/warm          - vcl-root-orig`,
 		payload:    "TLS certificates reloaded",
 	}
 
-	m.responses["tls.cert.list"] = VarnishResponse{
-		statusCode: ClisOk,
-		payload: `Frontend State   Hostname         Certificate ID  Expiration date           OCSP stapling
-main     active  example.com      cert-001        2024-12-31 23:59:59       enabled
-api      active  api.example.com  cert-002        2024-11-30 12:00:00       disabled`,
-	}
-
 	m.responses["backend.list"] = VarnishResponse{
 		statusCode: ClisOk,
 		payload:    "Backend name                   Admin      Probe      Health     Last change\nboot.default                   probe      Healthy    5/5        Wed, 22 Aug 2024 10:30:00 GMT",
@@ -397,7 +390,7 @@ func (m *MockVarnishadm) TLSCertListStructured() (*TLSCertListResult, error) {
 		return nil, fmt.Errorf("tls.cert.list command failed with status %d: %s", resp.statusCode, resp.payload)
 	}
 
-	return parseTLSCertList(resp.payload)
+	return ParseTLSCertList(resp.payload)
 }
 
 // TLSCertLoad loads a TLS certificate and key file in the mock: either combined or using a separate private key file
@@ -568,38 +561,24 @@ func (m *MockVarnishadm) handleTLSCertRollback() (VarnishResponse, error) {
 	}, nil
 }
 
-// handleTLSCertList handles tls.cert.list command and returns current committed state
+// handleTLSCertList handles tls.cert.list and returns the committed state in
+// the format of Varnish Cache: tab-separated, without a header, and with one
+// row for the default frontend and one for each TLS listener.
 func (m *MockVarnishadm) handleTLSCertList() (VarnishResponse, error) {
-	// Build payload from committed certificates
 	var lines []string
-	lines = append(lines, "Frontend State   Hostname         Certificate ID  Expiration date           OCSP stapling")
-
 	for _, cert := range m.tlsCertsCommitted {
-		// Format: default  active  example.com      cert0           Feb 29 13:38:00 2042 GMT  true
-		ocspStatus := "false"
-		if cert.OCSPStapling {
-			ocspStatus = "true"
+		frontends := []string{"default"}
+		if cert.Frontend != "" && cert.Frontend != "default" {
+			frontends = append(frontends, cert.Frontend)
 		}
-
-		// Use default frontend if not specified
-		frontend := cert.Frontend
-		if frontend == "" {
-			frontend = "default"
+		for _, frontend := range frontends {
+			lines = append(lines, strings.Join([]string{frontend, cert.CertificateID, cert.State, cert.Hostname}, "\t"))
 		}
-
-		line := fmt.Sprintf("%-8s %-7s %-16s %-15s %-25s %s",
-			frontend,
-			cert.State,
-			cert.Hostname,
-			cert.CertificateID,
-			cert.Expiration.Format("Jan 02 15:04:05 2006 MST"),
-			ocspStatus)
-		lines = append(lines, line)
 	}
 
 	return VarnishResponse{
 		statusCode: ClisOk,
-		payload:    strings.Join(lines, "\n"),
+		payload:    strings.Join(lines, "\n") + "\n",
 	}, nil
 }
 

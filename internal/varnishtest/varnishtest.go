@@ -46,8 +46,9 @@ const (
 
 // Start launches a varnishd manager for the test and registers a cleanup that
 // stops it (and its child) and waits for it to exit. It calls t.Skip when the
-// environment cannot run varnishd with the ghost VMOD.
-func Start(t *testing.T) *Varnishd {
+// environment cannot run varnishd with the ghost VMOD. extraArgs are added to
+// the varnishd command line.
+func Start(t *testing.T, extraArgs ...string) *Varnishd {
 	t.Helper()
 
 	varnishdBin, err := exec.LookPath("varnishd")
@@ -89,7 +90,7 @@ func Start(t *testing.T) *Varnishd {
 		t.Fatalf("os.Create(%s): %v", v.logPath, err)
 	}
 
-	v.cmd = exec.Command(varnishdBin,
+	args := []string{
 		// Must come first. As root, varnishd would otherwise run the VCL
 		// compiler and the child as unprivileged users, who cannot read the
 		// test's temp dir (mode 0700).
@@ -104,7 +105,8 @@ func Start(t *testing.T) *Varnishd {
 		// Regex-heavy ghost code paths need more than the default stack in
 		// debug builds; harmless for release builds.
 		"-p", "thread_pool_stack=160k",
-	)
+	}
+	v.cmd = exec.Command(varnishdBin, append(args, extraArgs...)...)
 	v.cmd.Stdout = logFile
 	v.cmd.Stderr = logFile
 	// Own process group so cleanup can reach the child process too; see
@@ -316,17 +318,29 @@ func (v *Varnishd) Start() error {
 // running.
 func (v *Varnishd) ListenAddr() string {
 	v.t.Helper()
+	return v.listenAddr("")
+}
+
+// NamedListenAddr returns host:port of the -a listener called name. The child
+// must be running.
+func (v *Varnishd) NamedListenAddr(name string) string {
+	v.t.Helper()
+	return v.listenAddr(name)
+}
+
+func (v *Varnishd) listenAddr(name string) string {
+	v.t.Helper()
 	out, err := v.Adm("debug.listen_address")
 	if err != nil {
 		v.t.Fatalf("debug.listen_address: %v", err)
 	}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) >= 3 {
+		if len(f) >= 3 && (name == "" || f[0] == name) {
 			return f[1] + ":" + f[2]
 		}
 	}
-	v.t.Fatalf("debug.listen_address: unexpected output %q", out)
+	v.t.Fatalf("debug.listen_address: no listener %q in output %q", name, out)
 	return ""
 }
 

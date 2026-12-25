@@ -64,9 +64,10 @@ func ParseVCLListJSON(payload string) ([]VCLEntry, error) {
 	return entries, nil
 }
 
-// parseTLSCertList parses the output from tls.cert.list command
+// ParseTLSCertList parses the output of tls.cert.list. A certificate has one
+// entry per TLS listener, plus one for the "default" frontend.
 // Expected format: Frontend State   Hostname         Certificate ID  Expiration date           OCSP stapling
-func parseTLSCertList(payload string) (*TLSCertListResult, error) {
+func ParseTLSCertList(payload string) (*TLSCertListResult, error) {
 	result := &TLSCertListResult{}
 
 	lines := strings.Split(strings.TrimSpace(payload), "\n")
@@ -94,10 +95,27 @@ func parseTLSCertList(payload string) (*TLSCertListResult, error) {
 	return result, nil
 }
 
-// parseTLSCertLine parses a single line from tls.cert.list output
-// Expected format: "frontend state hostname cert-id Feb 29 13:38:00 2042 GMT true"
+// parseTLSCertLine parses a single line from tls.cert.list output. Varnish Cache
+// separates the fields with tabs: "frontend\tcert-id\tstate\tsubject". Varnish
+// Enterprise aligns columns with spaces and has more of them:
+// "frontend state hostname cert-id Feb 29 13:38:00 2042 GMT true"
 func parseTLSCertLine(line string) (TLSCertEntry, error) {
 	entry := TLSCertEntry{}
+
+	if strings.Contains(line, "\t") {
+		// The subject is empty for a certificate without a CN.
+		fields := strings.SplitN(line, "\t", 4)
+		if len(fields) < 3 {
+			return entry, fmt.Errorf("insufficient fields in TLS cert line, expected at least 3, got %d", len(fields))
+		}
+		entry.Frontend = fields[0]
+		entry.CertificateID = fields[1]
+		entry.State = fields[2]
+		if len(fields) == 4 {
+			entry.Hostname = fields[3]
+		}
+		return entry, nil
+	}
 
 	// Split by multiple spaces to handle column alignment
 	parts := strings.Fields(line)
