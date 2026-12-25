@@ -67,7 +67,9 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-      options: --user root
+      # --init reaps orphans. Without it a killed varnishd child stays a zombie
+      # and the varnishd-backed Go tests fail in cleanup.
+      options: --user root --init
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -112,9 +114,10 @@ jobs:
         run: cd ghost && cargo test --release vtc_
 
       # The Go tests under internal/vcl that drive a real varnishd (route VCL
-      # compile, dispatch, chaperone reconciler and cache policy) skip when varnishd or
-      # the ghost VMOD is absent, which is the case in test-go. This job has
-      # both, so run them here against the pinned Varnish version.
+      # compile, dispatch, chaperone reconciler, cache policy and route timeout)
+      # skip when varnishd or the ghost VMOD is absent, which is the case in
+      # test-go. This job has both, so run them here against the pinned Varnish
+      # version.
       - name: Set up Go
         uses: actions/setup-go@v7.1.0
         with:
@@ -122,8 +125,11 @@ jobs:
           cache: true
 
       - name: Run varnishd-backed Go tests
+        # The default shell in a container is sh without pipefail, and tee
+        # would then hide a failed test.
+        shell: bash
         run: |
-          go test -count=1 -v -run 'TestGeneratedVCLCompiles|TestRouteVCLRunsBeforeReturningGatewayVCL|TestReloaderAgainstVarnishd|TestCachePolicy' ./internal/vcl/ 2>&1 | tee varnishd-go-tests.log
+          go test -count=1 -v -run 'TestGeneratedVCLCompiles|TestRouteVCLRunsBeforeReturningGatewayVCL|TestReloaderAgainstVarnishd|TestCachePolicy|TestRouteTimeout' ./internal/vcl/ 2>&1 | tee varnishd-go-tests.log
           # Fail if any of them skipped: the point of this job is that they run.
           if grep -q -- '--- SKIP' varnishd-go-tests.log; then
             echo "varnishd-backed Go tests skipped; varnishd or the ghost VMOD was not found" >&2

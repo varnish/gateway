@@ -27,7 +27,10 @@ sub vcl_backend_error {
     # Cannot distinguish a timeout from any other fetch failure on such a route:
     # a refused connection also reports 504. Varnish exposes no failure reason
     # in vcl_backend_error.
-    if (bereq.http.X-Ghost-Timeout) {
+    #
+    # Any status other than 503 was picked by user VCL with return (error(...)),
+    # so leave it alone.
+    if (bereq.http.X-Ghost-Timeout && beresp.status == 503) {
         set beresp.status = 504;
         set beresp.reason = "Gateway Timeout";
         set beresp.ttl = 0s;

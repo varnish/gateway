@@ -162,8 +162,8 @@ sub vcl_backend_response {
     # runs and can override the result.
     router.backend_response();
 
-    # Internal; must not leak to the backend on retries.
-    unset bereq.http.X-Ghost-Timeout;
+    # X-Ghost-Timeout stays on bereq: after a return (retry) in user VCL,
+    # vcl_backend_fetch needs it again to set the timeouts of the next attempt.
 }
 
 sub vcl_deliver {

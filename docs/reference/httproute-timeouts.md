@@ -59,7 +59,8 @@ that budget.
 **Any fetch failure on a timeout route reports 504.** Varnish exposes no failure
 reason in `vcl_backend_error`, so a refused connection on a route with
 `backendRequest` set also returns 504 rather than 503. Routes without a timeout
-are unaffected and keep 503.
+are unaffected and keep 503. A status that user VCL picks with
+`return (error(...))` is left alone, unless it is 503.
 
 **There is no total-request cap.** Gateway API scopes `request` to the whole
 client request-response cycle and `backendRequest` to the complete response, but
@@ -80,7 +81,8 @@ and `between_bytes_timeout` 60s each) rather than running unbounded. Setting onl
 one of the two fields to `0s` leaves the other in force.
 
 **No retries.** A timed-out fetch fails immediately; Varnish only retries when
-VCL calls `return (retry)`.
+VCL calls `return (retry)`. Each attempt gets the full route timeout, so a route
+with `backendRequest: 5s` and one retry can take up to 10 seconds.
 
 ## Interaction with user VCL
 

@@ -90,6 +90,10 @@ func Start(t *testing.T) *Varnishd {
 	}
 
 	v.cmd = exec.Command(varnishdBin,
+		// Must come first. As root, varnishd would otherwise run the VCL
+		// compiler and the child as unprivileged users, who cannot read the
+		// test's temp dir (mode 0700).
+		"-j", "none",
 		"-n", v.workDir,
 		"-a", "127.0.0.1:0",
 		"-T", "127.0.0.1:0",
