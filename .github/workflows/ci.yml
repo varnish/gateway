@@ -67,7 +67,9 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-      options: --user root
+      # --init reaps orphans. Without it a killed varnishd child stays a zombie
+      # and the varnishd-backed Go tests fail in cleanup.
+      options: --user root --init
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
