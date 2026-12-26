@@ -116,3 +116,11 @@ cargo test --release            # all tests including VTC integration tests
 ```
 
 VTC tests must run in release mode due to Varnish thread-local storage constraints in debug builds. See `DEBUG_MODE_LIMITATIONS.md` for details.
+
+### Building against Varnish Enterprise
+
+The code builds against Varnish Cache 9.0+ and Varnish Enterprise 6.0. The `varnish` crate on crates.io only supports Varnish Cache, so an Enterprise build must use the crate that ships with Enterprise's development files. Point your working copy at it, and do not commit the change:
+
+```bash
+cargo add varnish --path <path to the varnish crate> --features ffi
+```

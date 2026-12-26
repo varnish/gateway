@@ -129,7 +129,7 @@ jobs:
         # would then hide a failed test.
         shell: bash
         run: |
-          go test -count=1 -v -run 'TestGeneratedVCLCompiles|TestRouteVCLRunsBeforeReturningGatewayVCL|TestReloaderAgainstVarnishd|TestCachePolicy|TestRouteTimeout|TestTLSReload' ./internal/vcl/ ./internal/tls/ 2>&1 | tee varnishd-go-tests.log
+          go test -count=1 -v -run 'TestGeneratedVCLCompiles|TestRouteVCLRunsBeforeReturningGatewayVCL|TestReloaderAgainstVarnishd|TestCachePolicy|TestRouteTimeout|TestBan|TestTLSReload' ./internal/vcl/ ./internal/tls/ 2>&1 | tee varnishd-go-tests.log
           # Fail if any of them skipped: the point of this job is that they run.
           if grep -q -- '--- SKIP' varnishd-go-tests.log; then
             echo "varnishd-backed Go tests skipped; varnishd or the ghost VMOD was not found" >&2

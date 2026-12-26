@@ -13,6 +13,12 @@ use reqwest::blocking::{Client, Response};
 use reqwest::header::HeaderName;
 use varnish::vcl::{BodyState, Ctx, LogTag, StrOrBytes, VclBackend, VclError, VclResponse};
 
+// Varnish Enterprise's varnish-rs names the state of a failed body differently.
+#[cfg(not(varnish_enterprise))]
+use varnish::vcl::BodyState::Error as BodyFailed;
+#[cfg(varnish_enterprise)]
+use varnish::vcl::BodyState::Fail as BodyFailed;
+
 use crate::config::ExternalProxy;
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -147,11 +153,20 @@ impl VclBackend<ExternalBody> for ExternalBackend {
         // `Send + 'static`, which a reader borrowing `ctx` can't be.
         let body = match ctx.req_body_state()? {
             BodyState::None => None,
+            // Someone already consumed the body (user VCL, say) or the client
+            // stream failed. Reading would hand the upstream an empty body and
+            // make a truncated request look like a normal one.
+            state @ (BodyState::Taken | BodyFailed) => {
+                return Err(VclError::new(format!(
+                    "external_proxy: request body unavailable ({:?}); it was consumed or failed before the fetch",
+                    state
+                )));
+            }
             // `Cached` (after `std.cache_req_body()`, or on a retried fetch)
             // reads from the stored object; the rest stream off the client and
             // can only be read once — which is why reading here also clears
             // `bereq`'s retryability. See `Ctx::req_body`.
-            BodyState::Cached | BodyState::Length | BodyState::Chunked | BodyState::Eof => {
+            _ => {
                 let mut buf = LimitedBuffer::new(MAX_REQUEST_BODY_BYTES, MAX_REQUEST_BODY_DURATION);
                 match (ctx.req_body(&mut buf), buf.rejected()) {
                     (Ok(_), _) => Some(buf.into_inner()),
@@ -171,15 +186,6 @@ impl VclBackend<ExternalBody> for ExternalBackend {
                     }
                     (Err(e), None) => return Err(e),
                 }
-            }
-            // Someone already consumed the body (user VCL, say) or the client
-            // stream failed. Reading would hand the upstream an empty body and
-            // make a truncated request look like a normal one.
-            state @ (BodyState::Taken | BodyState::Error) => {
-                return Err(VclError::new(format!(
-                    "external_proxy: request body unavailable ({:?}); it was consumed or failed before the fetch",
-                    state
-                )));
             }
         };
 

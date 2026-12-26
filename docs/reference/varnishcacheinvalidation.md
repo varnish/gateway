@@ -20,7 +20,7 @@ resource once it reaches a terminal phase and its TTL expires.
 | Matching     | Exact URL (Host + path)         | Regex pattern against URL                   |
 | Operation    | Immediate removal of one object | Ban lurker sweeps objects in the background |
 | Best for     | Known, specific URLs            | Bulk invalidation by pattern                |
-| VCL handling | `return(purge)` in `vcl_recv`   | `std.ban()` with lurker-friendly expression |
+| VCL handling | `return(purge)` in `vcl_recv`   | `ghost.ban()` with lurker-friendly fields   |
 
 Ghost installs ban-lurker friendly headers (`obj.http.x-cache-host`, `obj.http.x-cache-url`) on
 every cached object and strips them in `vcl_deliver`, so ban expressions match efficiently.
