@@ -5,6 +5,22 @@ All notable changes to Varnish Gateway are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.25.1 - 2026-12-26]
+
+A bug fix release for `BackendTLSPolicy` with a private CA. There are no CRD
+changes since v0.25.0.
+
+### Fixed
+
+- **Backends with a certificate from a private CA no longer return 503.**
+  Varnish did not trust the CAs in a `BackendTLSPolicy`'s `caCertificateRefs`,
+  because OpenSSL ignores `SSL_CERT_FILE` in a process with file capabilities,
+  such as varnishd in the chaperone image. The image now links OpenSSL's default
+  CA file to the mounted bundle, and the system CAs are still trusted. The fix is
+  in the chaperone image: a custom image that does not build on it needs the same
+  link, from `/usr/lib/ssl/cert.pem` to
+  `/etc/varnish/backend-ca/ca-bundle.crt`.
+
 ## [v0.25.0 - 2026-12-25]
 
 This release has two headline features: **per-route VCL** and **packaged
