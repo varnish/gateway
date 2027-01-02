@@ -75,6 +75,12 @@ sub vcl_recv {
         }
     }
 
+    # Run request checks before routing, even when the postamble will pass.
+    call vcl_req_url;
+    call vcl_req_host;
+    call vcl_req_method;
+    call vcl_req_range;
+
     # Route request using ghost (listener-aware).
     # Ghost sets X-Ghost-Pass to defer the return(pass) decision to the
     # postamble vcl_recv so that user VCL concatenated between preamble and
