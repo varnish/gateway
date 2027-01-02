@@ -36,3 +36,43 @@ sub vcl_backend_error {
         set beresp.ttl = 0s;
     }
 }
+
+# Varnish 9.1.0 request checks. User definitions precede these defaults.
+# A bare return skips the appended built-in body of the same helper.
+sub vcl_req_url {
+    if (req.method != "CONNECT" && req.url !~ "^/" &&
+        !(req.method == "OPTIONS" && req.url == "*")) {
+        return (synth(400));
+    }
+    return;
+}
+
+sub vcl_req_host {
+    if (req.http.host ~ "[[:upper:]]") {
+        set req.http.host = req.http.host.lower();
+    }
+    if (req.proto == "HTTP/1.1" && req.esi_level == 0 && !req.http.host) {
+        return (synth(400));
+    }
+    return;
+}
+
+sub vcl_req_method {
+    if (req.method == "GET" || req.method == "HEAD") {
+        return;
+    }
+    if (req.method !~ "^(PUT|POST|TRACE|OPTIONS|DELETE|PATCH|QUERY)$") {
+        set req.http.Connection = "close";
+        return (synth(501));
+    }
+    # Defer pass until router.recv() has selected a backend.
+    set req.http.X-Ghost-Pass = "true";
+    return;
+}
+
+sub vcl_req_range {
+    if (req.method != "GET") {
+        unset req.http.Range;
+    }
+    return;
+}

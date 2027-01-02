@@ -1441,3 +1441,21 @@ func TestCollectHTTPRouteBackends_BackendTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestChecksBeforeGhost(t *testing.T) {
+	user := "sub vcl_req_host { return; }"
+	result := Merge(Generate(), user)
+	for _, fragment := range []string{
+		"sub vcl_recv {", "return (purge);", "std.ban(",
+		"call vcl_req_url;", "call vcl_req_host;", "call vcl_req_method;", "call vcl_req_range;",
+		"set req.backend_hint = router.recv();", user, "return (pass);",
+		"sub vcl_req_url {", "sub vcl_req_host {", "sub vcl_req_method {",
+		`set req.http.X-Ghost-Pass = "true";`, "sub vcl_req_range {",
+	} {
+		_, rest, found := strings.Cut(result, fragment)
+		if !found {
+			t.Fatalf("missing or out of order: %s", fragment)
+		}
+		result = rest
+	}
+}
